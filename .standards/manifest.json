@@ -1,5 +1,5 @@
 {
-  "centralSha": "dd6e290458297282b3d43748fb376f847473b4ab",
+  "centralSha": "276fb8da4f79c7272abaeb3f90b00ed1c996adc8",
   "profile": "utility",
   "project": null,
   "files": {
@@ -152,6 +152,11 @@
       "mode": "full",
       "sha256": "c398cc92f1aa987cf1349cc64a35ef31e89e0104e8967ff9b2b4edc63fd42708",
       "source": "templates/common/.vscode/settings.json.tmpl"
+    },
+    "LICENSE": {
+      "mode": "full",
+      "sha256": "27a3b8369bfd234cb91ba0a299afba3cec8befc7e06286a365a42d5854bf4578",
+      "source": "templates/common/LICENSE"
     },
     "skills/orca-lanes/SKILL.md": {
       "mode": "full",
