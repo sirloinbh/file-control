@@ -1,11 +1,11 @@
 {
-  "centralSha": "f2aed3d1106fc213f531de1fe4215ef8de2d252b",
+  "centralSha": "322618a5d52d1daadb50207ab8fcc470741c0d78",
   "profile": "utility",
   "project": null,
   "files": {
     ".claude/hooks/block-forbidden-commands.mjs": {
       "mode": "full",
-      "sha256": "790b43ff72a29e9c9c47f29ddae893a93ab406613918f4833290cb8d1d599288",
+      "sha256": "9fc13864bd422f0912e90cb6a89939886cf6e644a829bb7a7bccd4aaae80519e",
       "source": "templates/common/.claude/hooks/block-forbidden-commands.mjs"
     },
     ".claude/hooks/block-package-installs.mjs": {
