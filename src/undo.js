@@ -16,7 +16,7 @@ const { remove } = require('./recycle');
 const { restoreFromRecycleBin } = require('./recycle');
 const { moveWithoutOverwrite } = require('./safeMove');
 const journal = require('./journal');
-const { protectedReason } = require('./protectedPaths');
+const { protectedPathReason } = require('./ui/protectedPath');
 
 const LIST_LIMIT = 20;
 
@@ -102,7 +102,8 @@ function makeView(dryRun) {
   };
 }
 
-// Whether `p` is still what the step left: a file with the same size, modification time and file ID (when the step recorded them), or any folder.
+// Whether `p` is still what the step left: a file with the recorded size, modification time and file ID (if the file system gave one), or any folder or link.
+// A file for which the step recorded no size and time cannot be compared, so it counts as changed.
 function unchanged(step, p, view) {
   // Something the plan itself puts there is not on disk yet.
   if (view.dryRun && view.added.has(p)) return null;
@@ -113,7 +114,7 @@ function unchanged(step, p, view) {
     return 'it is gone';
   }
   const stamp = step.stamp;
-  if (stamp === undefined) return null;
+  if (stamp === undefined) return stat.isFile() ? 'the journal has no size and time for this file' : null;
   if (!stat.isFile()) return 'it is no longer a file';
   if (Number(stat.size) !== stamp.size || Math.floor(Number(stat.mtimeNs / 1000000n)) !== stamp.mtimeMs) return 'it was changed after the run';
   if (stamp.ino !== undefined && stat.ino !== 0n && String(stat.ino) !== stamp.ino) return 'it was replaced by another file after the run';
@@ -134,10 +135,12 @@ const irreversible = (message) => ({ status: 'irreversible', message });
 
 // The reverse of one step. In a preview it only says what it would do, through the overlay of the earlier planned steps.
 function reverse(step, view) {
-  // A journal is a file in a folder, so whatever it names is checked as if it came from the command line: nothing in a protected place is touched.
+  // A journal is a file in a folder, so whatever it names is checked before anything is touched: only full local paths, and nothing that is,
+  // or through a link or a short name leads, into a protected place.
   for (const p of [step.from, step.to, step.path]) {
-    if (typeof p !== 'string') continue;
-    const reason = protectedReason(p);
+    if (p === undefined) continue;
+    if (!journal.isLocalPath(p)) return mismatch(`${p}: not touched because it is not a full local path`);
+    const reason = protectedPathReason(p);
     if (reason !== null) return mismatch(`${p}: not touched because it is a protected path (${reason})`);
   }
   const act = (verb, fn) => {
@@ -161,7 +164,8 @@ function reverse(step, view) {
     case 'create': {
       const target = step.to ?? step.path;
       if (step.existed) return irreversible(`${target} was there before the run and changed, so the earlier content cannot be restored`);
-      if (step.stamp === undefined) return irreversible(`${target} is a folder made by ${step.op}; remove it yourself if you do not want it`);
+      // Only a folder is recorded without a size and time. A file in that state is reported as a mismatch by unchanged().
+      if (step.stamp === undefined && !fs.lstatSync(target, { throwIfNoEntry: false })?.isFile()) return irreversible(`${target} is a folder made by ${step.op}; remove it yourself if you do not want it`);
       const why = unchanged(step, target, view);
       if (why) return mismatch(`${target}: ${why}, so it was not removed`);
       return act(`Send to the Recycle Bin: ${target}`, () => remove([target], { checkVolume: false }));
