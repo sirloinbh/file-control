@@ -1,5 +1,5 @@
 {
-  "centralSha": "05c939c4c5e0a040ff175fb1aac0aa04811aba8d",
+  "centralSha": "5c064f163cd7011ce0a922a176b1ec76a01dce90",
   "profile": "utility",
   "project": null,
   "files": {
@@ -10,7 +10,7 @@
     },
     ".claude/hooks/block-package-installs.mjs": {
       "mode": "full",
-      "sha256": "10a3bdaa5597bde0580451adf8515b9e3997714b6fc2e82419f24ee28a5bfc19",
+      "sha256": "a6cd418ae464af10d33be8a07b7c2c6d1c8257f99559c519748dd79d4204bbe9",
       "source": "templates/common/.claude/hooks/block-package-installs.mjs"
     },
     ".claude/hooks/pc-setup-notice.mjs": {
@@ -110,7 +110,7 @@
     },
     ".standards/check.mjs": {
       "mode": "full",
-      "sha256": "0dbf220d7582965815b11c47a80ac702ce7b203c2e3c607867bff15da66906e8",
+      "sha256": "5b13e0178075560d789d2378751dfdb4939675057c963b6ba0d62c8cd9467320",
       "source": "scripts/standards-check.mjs"
     },
     ".standards/ioc-scan.mjs": {
