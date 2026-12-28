@@ -27,6 +27,11 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
+      # Before the tests, so no test output or temporary file is scanned.
+      - name: Blocked packages and supply chain scan
+        run: node .standards/ioc-scan.mjs
+      - name: Secret scan
+        run: node .standards/secret-scan.mjs
       - run: npm test
       # Fails when a centrally managed file (skills, hooks, settings, templates) differs from sirloinbh/project-standards.
       - name: Standards check
