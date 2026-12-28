@@ -6,6 +6,7 @@ const childProcess = require('node:child_process');
 const crypto = require('node:crypto');
 const path = require('node:path');
 const fc = require('../commands');
+const { config } = require('../base');
 
 const WORKER = path.join(__dirname, 'worker.js');
 // It keeps only a few finished jobs so that the result page can be viewed again.
@@ -27,7 +28,7 @@ function killTree(child) {
   const killed = new Promise((resolve) => {
     if (process.platform !== 'win32' || child.pid === undefined) return resolve();
     try {
-      const killer = childProcess.spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      const killer = childProcess.spawn(config.taskkill, ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
       killer.once('error', resolve);
       killer.once('close', resolve);
     } catch {
