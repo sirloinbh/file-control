@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bareEnvLines, parseEnvExample, ssmProblems } from './lib/env-tags.mjs';
+import { bareEnvLines, parseEnvExample, ssmProblems, ssmServiceWarnings } from './lib/env-tags.mjs';
 import { checkManifest, MANIFEST_PATH } from './lib/manifest.mjs';
 import { checkKoreanScreenText, checkMinFontSize, SCREEN_TEXT_FILE } from './lib/screen-checks.mjs';
 
@@ -393,6 +393,7 @@ export function runCheck(root) {
   if (envExample !== null && manifest.project) {
     for (const message of ssmProblems(parseEnvExample(envExample), manifest.project)) problems.push({ group: 'SSM key', path: '.env.example', message });
   }
+  if (envExample !== null && manifest.service) warnings.push(...ssmServiceWarnings(parseEnvExample(envExample), manifest.service));
   warnings.push(...checkWorkflowPins(workflowSources(root)));
   const backend = apiSources(root);
   warnings.push(...checkApi(backend));
