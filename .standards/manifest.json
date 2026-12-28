@@ -1,5 +1,5 @@
 {
-  "centralSha": "5c064f163cd7011ce0a922a176b1ec76a01dce90",
+  "centralSha": "49f263642475374af9df695beaf51a6800b7e4ce",
   "profile": "utility",
   "project": null,
   "files": {
@@ -110,7 +110,7 @@
     },
     ".standards/check.mjs": {
       "mode": "full",
-      "sha256": "5b13e0178075560d789d2378751dfdb4939675057c963b6ba0d62c8cd9467320",
+      "sha256": "1c24565c5990711b335f242724ce81c4d7ad056129a87bdb8623c409e78b0688",
       "source": "scripts/standards-check.mjs"
     },
     ".standards/ioc-scan.mjs": {
@@ -120,7 +120,7 @@
     },
     ".standards/lib/env-tags.mjs": {
       "mode": "full",
-      "sha256": "337cd27cdd736960cedb4f8fca597f1e6721446ffadaa9e36d0a25aa44cfebfd",
+      "sha256": "424722a30c3b7dfdc12058765ac7917ef1aa7487cddac91cfb81bae8d90a853b",
       "source": "scripts/lib/env-tags.mjs"
     },
     ".standards/lib/hash.mjs": {
@@ -130,7 +130,7 @@
     },
     ".standards/lib/manifest.mjs": {
       "mode": "full",
-      "sha256": "cd27f8b1877953444c098a406bedef1eb455fe15403fda194ef47d76bbb85f03",
+      "sha256": "841ee4aef5726eb5cfc04de1f00d017d9128e9272a7b1b90f5e735c1aa2c3006",
       "source": "scripts/lib/manifest.mjs"
     },
     ".standards/lib/render.mjs": {
