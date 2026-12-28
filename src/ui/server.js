@@ -5,7 +5,9 @@
 
 const http = require('node:http');
 const net = require('node:net');
+const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { config } = require('../base');
 const { FcError } = require('../commands');
 const { html, raw } = require('./html');
 const { SECURITY_HEADERS, RequestError, createToken, checkRequest, readForm, tokenField, sessionCookie, hasSession, isValidToken } = require('./security');
@@ -214,7 +216,8 @@ function startServer({ port = DEFAULT_PORT, routes, token, launch = createToken(
 function openBrowser(url) {
   if (process.platform !== 'win32') return;
   try {
-    const child = spawn('cmd.exe', ['/d', '/c', 'start', '""', url], { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true });
+    // cwd System32: start resolves what it opens from the current folder too.
+    const child = spawn(config.cmd, ['/d', '/c', 'start', '""', url], { cwd: path.dirname(config.cmd), detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true });
     child.on('error', () => {});
     child.unref();
   } catch {

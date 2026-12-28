@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { BARE_DEVICE_NAME, deviceNamePart, isDeviceName } = require('./windowsNames');
 
-// The platform values the modules read (#362). They are read through this object at call time (config.isWindows, config.tar, config.powershell),
+// The platform values the modules read (#362). They are read through this object at call time (config.isWindows, config.tar, config.powershell and so on),
 // so a test sets them with withConfig() of test/withConfig.js and restores them, instead of reloading modules to get new constants.
 const systemRoot = () => process.env.SystemRoot || 'C:\\Windows';
 const config = {
@@ -14,6 +14,9 @@ const config = {
   // Instead of the GNU tar that comes with Git Bash and the like, it uses the Windows default bsdtar, which can handle zip.
   tar: process.platform === 'win32' ? path.join(systemRoot(), 'System32', 'tar.exe') : 'tar',
   powershell: path.join(systemRoot(), 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+  // Windows looks for a bare program name in the current folder first, so every system tool is started by its full path.
+  cmd: path.join(systemRoot(), 'System32', 'cmd.exe'),
+  taskkill: path.join(systemRoot(), 'System32', 'taskkill.exe'),
 };
 
 class FcError extends Error {}
