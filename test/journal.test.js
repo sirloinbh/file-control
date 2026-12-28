@@ -215,6 +215,37 @@ test('write and append keep the content out of the journal header', () => {
   assert.deepStrictEqual(run.args, [path.join(dir, 'secret.txt')]);
 });
 
+test('an option before the command changes neither the recorded command nor the redaction', () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'secret.txt');
+  for (const argv of [['--force', 'write', file, 'top secret text'], ['write', '--force', file, 'top secret text']]) {
+    const { read, files } = runJournaled(argv);
+    assert.strictEqual(read.run.command, 'write');
+    assert.deepStrictEqual(read.run.args, [file]);
+    assert.ok(!fs.readFileSync(files[0], 'utf8').includes('top secret'));
+  }
+  make(dir, ['a.txt']);
+  const renamed = runJournaled(['--no-sidecars', 'rename', path.join(dir, 'a.txt'), 'b.txt']).read.run;
+  assert.strictEqual(renamed.command, 'rename');
+  assert.deepStrictEqual(renamed.args, ['--no-sidecars', path.join(dir, 'a.txt'), 'b.txt']);
+});
+
+test('an undo with --target first is recorded as an undo, so the next undo does not reverse it', () => {
+  const dir = tempDir();
+  make(dir, ['a.txt']);
+  const { journals, restore } = withJournalDir();
+  try {
+    execute(['rename', path.join(dir, 'a.txt'), 'b.txt']);
+    execute([`--target=${dir}`, 'undo']);
+    assert.ok(fs.existsSync(path.join(dir, 'a.txt')));
+    const commands = journal.listJournals(journals).map((file) => journal.readJournal(file).run.command);
+    assert.deepStrictEqual(commands.sort(), ['rename', 'undo']);
+    assert.throws(() => execute([`--target=${dir}`, 'undo']), /no run to undo/);
+  } finally {
+    restore();
+  }
+});
+
 test('zip and unzip journal the output, and extracting into an existing folder says existed', () => {
   const dir = tempDir();
   make(dir, ['src/a.txt']);

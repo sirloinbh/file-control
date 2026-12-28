@@ -151,14 +151,7 @@ function commonFolder(folders) {
 // The folder whose .fctl-journal keeps the journal of a command (#415): the target of a whole-target command; the folder of the item for rename, mkdir, write, append and the output of zip and unzip;
 // the destination folder for mv and cp (the one place every source ends up); the common folder of the paths for rm (the folder of the first path if they share none).
 // A command that cannot be undone with a journal anyway (read-only commands) gets the current folder, and writes nothing there.
-function journalBase(argv) {
-  let parsed;
-  try {
-    parsed = parse(argv);
-  } catch {
-    return undefined;
-  }
-  const { command, args, values } = parsed;
+function journalBase({ command, args, values }) {
   const first = args[0];
   const info = COMMANDS.find((entry) => entry.name === command);
   if (command === 'undo') return values.get('target');
@@ -188,6 +181,26 @@ function journalBase(argv) {
   }
 }
 
+// What the journal header says about a run. Options may come before the command, so it is taken from the parsed arguments, not from argv[0] (#459).
+function journalEntry(argv) {
+  let parsed;
+  try {
+    parsed = parse(argv);
+  } catch {
+    // The command refuses these arguments before it changes anything, so no journal is written.
+    return { command: '', args: [] };
+  }
+  const { command = '', args } = parsed;
+  const at = argv.indexOf(command);
+  return {
+    command,
+    args: at === -1 ? argv : [...argv.slice(0, at), ...argv.slice(at + 1)],
+    // The content of write and append can be large or secret, so the journal keeps only the file path.
+    redacted: command === 'write' || command === 'append' ? args.slice(0, 1) : undefined,
+    base: journalBase(parsed),
+  };
+}
+
 // It runs argv and returns the result.
 // - If help is wanted, { help: true }.
 // - Otherwise { command, result, report, failure }. result is the value the function returned as is, report is the text the CLI prints,
@@ -196,9 +209,8 @@ function journalBase(argv) {
 // If progress(line) is given, long-running commands (flatten, remove-broken, find-broken, find-duplicates) pass on what they did, one line at a time, even before they finish (#67, #99, #326).
 // readStdin() is called when write and append have no content.
 function execute(argv, options = {}) {
-  // The content of write and append can be large or secret, so the journal keeps only the file path.
-  const redacted = argv[0] === 'write' || argv[0] === 'append' ? argv.slice(1, 2) : undefined;
-  const run = journal.begin(argv[0] ?? '', argv.slice(1), { redacted, base: journalBase(argv) });
+  const { command, args, redacted, base } = journalEntry(argv);
+  const run = journal.begin(command, args, { redacted, base });
   let outcome;
   try {
     outcome = executeCommand(argv, options);
