@@ -113,6 +113,14 @@ function realFolder(folder) {
   }
 }
 
+// Whether p names one place on a local drive, whatever the current folder is: C:\x (absolute elsewhere). A relative, drive-relative or rooted
+// path, a \\?\, UNC or device path, and a name with a ':' (NTFS stream syntax) are not. fctl records only paths of this form.
+function isLocalPath(p) {
+  if (typeof p !== 'string') return false;
+  if (process.platform !== 'win32') return path.isAbsolute(p);
+  return /^[A-Za-z]:[\\/]/.test(p) && !p.slice(2).includes(':');
+}
+
 // Why a journal file must not be trusted by undo, or null (#415). A journal now sits in the folder it describes, so a folder that came from somewhere else
 // (a download, a copy of a folder) can carry a journal written by someone else or for another place. undo only follows a journal that records the folder it sits in.
 // Where FCTL_JOURNAL_DIR or the test run sends every journal to one folder, there is nothing to compare.
@@ -120,6 +128,8 @@ function untrustedReason(file, header) {
   if (process.env.FCTL_JOURNAL_DIR || process.env.NODE_TEST_CONTEXT) return null;
   const actual = realFolder(path.dirname(path.dirname(path.resolve(file))));
   if (typeof header?.base !== 'string') return `The journal ${file} does not say which folder it was written for, so it is not followed.`;
+  // A relative base would name whatever folder undo is run from.
+  if (!isLocalPath(header.base)) return `The journal ${file} does not give the full local path of its folder (${header.base}), so it is not followed.`;
   if (realFolder(header.base).toLowerCase() !== actual.toLowerCase()) return `The journal ${file} was written for ${header.base} but sits in ${actual} (the folder was copied or moved), so it is not followed.`;
   return null;
 }
@@ -227,4 +237,4 @@ function listJournals(dir = journalDir()) {
   return names.filter((name) => JOURNAL_FILE.test(name)).sort().reverse().map((name) => path.join(dir, name));
 }
 
-module.exports = { begin, finish, current, untrustedReason, record, writeRemoval, quiet, rename, readJournal, markUndone, listJournals, journalDir, JOURNAL_FILE, JOURNAL_VERSION, JOURNAL_FOLDER };
+module.exports = { begin, finish, current, untrustedReason, isLocalPath, record, writeRemoval, quiet, rename, readJournal, markUndone, listJournals, journalDir, JOURNAL_FILE, JOURNAL_VERSION, JOURNAL_FOLDER };
