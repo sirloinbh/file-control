@@ -9,6 +9,7 @@ const commands = require('../commands');
 const { archiveExt } = commands;
 const { html } = require('./html');
 const { summaryCards, badge, table } = require('./layout');
+const { unmarkedNote } = require('../zoneMark');
 
 // The tables of extensions and names are the ones of src/archive.js (#362), so a new extension there shows in this preview too.
 const { FORMAT_LABELS, COMPRESS_LABELS, TAR_COMPRESS } = commands;
@@ -69,7 +70,8 @@ function extractAllView(outcome) {
     if (removed.has(item.archive)) original = badge('done', result.dryRun ? 'Will go to the Recycle Bin' : 'Sent to the Recycle Bin');
     else if (kept.has(item.archive)) original = html`${badge('kept')} ${kept.get(item.archive)}`;
     else if (removalFailed.has(item.archive)) original = html`${badge('failed', 'Original not removed')} ${removalFailed.get(item.archive)}`;
-    rows.push([rel(item.archive), badge('done', prefix), rel(item.dest), String(item.entries), original]);
+    const done = item.unmarked ? html`${badge('done', prefix)} ${unmarkedNote(item.unmarked)}` : badge('done', prefix);
+    rows.push([rel(item.archive), done, rel(item.dest), String(item.entries), original]);
   }
   for (const item of result.failed) {
     if (!removalFailed.has(item.archive)) rows.push([rel(item.archive), badge('failed'), '', '', item.reason]);
