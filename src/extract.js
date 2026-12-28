@@ -11,6 +11,7 @@ const { readZipEntries, ZIP_LOCAL } = require('./zip');
 const { MAX_NAME, LEFTOVER, SYSTEM_FOLDER, REPOSITORY_FOLDER } = require('./guards');
 const { moveWithoutOverwrite } = require('./safeMove');
 const journal = require('./journal');
+const { unmarkedNote } = require('./zoneMark');
 
 // Formats read with tar.exe. Layered extensions are looked at first.
 const ARCHIVE = /\.(?:tar\.gz|tar\.bz2|tar\.xz|zip|tar|tgz|tbz2|txz|7z|rar)$/i;
@@ -120,7 +121,7 @@ function removeTemp(temp, cause) {
 }
 
 // It renames after extracting everything into a temporary folder. Even on failure, a partly extracted folder does not remain as a result.
-function extractOne(item, access) {
+function extractOne(item, access, info) {
   const archive = access.read(item.archive);
   if (archive !== item.archive) throw new FcError(`The path changed after planning: ${item.archive} -> ${archive}`);
   if (!fs.lstatSync(archive).isFile()) throw new FcError(`No longer a file after planning: ${archive}`);
@@ -130,7 +131,7 @@ function extractOne(item, access) {
   const { entries, files } = inspectArchive(archive, path.dirname(item.dest));
   const temp = freshPath(archive, '.fctl-new');
   try {
-    journal.quiet(() => unzip(archive, temp, { checkSpace: false }));
+    journal.quiet(() => unzip(archive, temp, { checkSpace: false, info }));
     checkExtracted(temp, files);
     // renameSync overwrites if the target is a file. The same name may have appeared during extraction, so it uses a move that does not overwrite.
     if (!journal.quiet(() => moveWithoutOverwrite(temp, dest))) throw new FcError(`Not extracted because the name already exists: ${item.name}`);
@@ -221,8 +222,9 @@ function applyExtractions(plan, { dryRun = false, removeArchives = false } = {})
     try {
       // ReFS file IDs exceed 2^53 and would lose precision as numbers, so they are received as bigint.
       before = fileStamp(fs.lstatSync(item.archive, { bigint: true }));
-      entries = dryRun ? inspectArchive(item.archive, path.dirname(item.dest)).entries : extractOne(item, access);
-      result.extracted.push({ ...item, entries });
+      const info = {};
+      entries = dryRun ? inspectArchive(item.archive, path.dirname(item.dest)).entries : extractOne(item, access, info);
+      result.extracted.push({ ...item, entries, ...info });
     } catch (err) {
       result.failed.push({ archive: item.archive, reason: failureReason(err) });
       continue;
@@ -247,7 +249,10 @@ function formatExtractions(result) {
   const relative = (p) => path.relative(result.target, p) || '.';
   const prefix = result.dryRun ? '[Preview] ' : '';
   const lines = [];
-  for (const item of result.extracted) lines.push(`${prefix}Extract: ${relative(item.archive)} -> ${relative(item.dest)} (${item.entries} items)`);
+  for (const item of result.extracted) {
+    lines.push(`${prefix}Extract: ${relative(item.archive)} -> ${relative(item.dest)} (${item.entries} items)`);
+    if (item.unmarked) lines.push(`Warning: ${relative(item.dest)}: ${unmarkedNote(item.unmarked)}`);
+  }
   for (const archive of result.removed) lines.push(`${prefix}Move to the Recycle Bin: ${relative(archive)}`);
   for (const item of result.kept) lines.push(`${prefix}Kept: ${relative(item.archive)} (${item.reason})`);
   for (const item of result.skipped) lines.push(`${prefix}Skipped: ${relative(item.path)} (${item.reason})`);

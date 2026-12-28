@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const childProcess = require('node:child_process');
 const { config, FcError, ensureCanMakeDir, ensureExists, ensureFree, ensureParentDir, exists, isSameOrUnder, overwriteNote, perform, realKey, rejectBareDeviceArgs, rejectNewDeviceName } = require('./base');
+const { filesBefore, markExtracted, readMark, unmarkedNote } = require('./zoneMark');
 const { asidePath, formatSize, freshPath, hasAncestorSameAs, isSameFile, rejectStreamPath } = require('./fsOps');
 
 // The system OEM code page number. tar.exe reads and writes the names of zip entries that have no UTF-8 marker in this code page (#173, #83).
@@ -283,10 +284,22 @@ function unzip(archive, destDir, { dryRun = false, checkSpace = true, force = fa
   if (config.isWindows) rejectExtractShortNameClash(listedNames(), dest);
   // tar overwrites existing files while extracting, so without --force it refuses before extracting anything (#311).
   if (!force) rejectExtractOverwrite(listedNames(), dest);
-  return perform(`Extract: ${archive} -> ${dest}${note}`, dryRun, () => {
+  let unmarked = 0;
+  const report = perform(`Extract: ${archive} -> ${dest}${note}`, dryRun, () => {
     fs.mkdirSync(dest, { recursive: true });
-    runTar(['-xf', path.resolve(archive), '-C', path.resolve(dest), ...noPassword()], { stdio: ['ignore', 'ignore', 'pipe'] });
+    // Files from a downloaded archive keep its Mark of the Web (#461). Only what tar writes gets it, not what was there.
+    const mark = readMark(archive);
+    const before = mark && filesBefore(dest);
+    try {
+      runTar(['-xf', path.resolve(archive), '-C', path.resolve(dest), ...noPassword()], { stdio: ['ignore', 'ignore', 'pipe'] });
+    } finally {
+      // A failed extraction leaves files behind too, so they are marked either way.
+      if (mark) unmarked = markExtracted(dest, mark, before);
+    }
   });
+  if (unmarked === 0) return report;
+  if (info) info.unmarked = unmarked;
+  return `${report}\nWarning: ${unmarkedNote(unmarked)}`;
 }
 
 // -a decides the format by the extension, so the temporary file gets the same extension (including a layered extension such as .tar.gz).
