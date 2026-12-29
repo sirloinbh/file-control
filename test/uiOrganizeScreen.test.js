@@ -155,7 +155,7 @@ test('normalize with the lowercase option follows --include-lowercase (#257)', a
   const dir = makeTree(['movie abc-123.mp4']);
   const { post, finish } = await serve(t);
   const off = await finish(await post('/organize/normalize/preview', { target: dir }));
-  assert.match(off.body, /<div class="value">0<\/div><div class="label">Renamed<\/div>/);
+  assert.match(off.body, /<div class="value">0<\/div><div class="label">To rename<\/div>/);
   const on = await finish(await post('/organize/normalize/preview', { target: dir, includeLowercase: 'on' }));
   assert.match(on.body, /ABC-123/);
   assert.deepStrictEqual(on.job.argv, ['normalize', '--include-lowercase', '--', dir]);
@@ -191,8 +191,8 @@ test('flatten: the preview shows the plan and the stale run changes nothing; (#2
   assert.deepStrictEqual(preview.job.outcome.result.moved, JSON.parse(JSON.stringify(direct.result.moved)));
   assert.match(preview.body, /<mark>Show CD1<\/mark>\.mp4/);
   assert.match(preview.body, /Folder name used/);
-  assert.match(preview.body, /Empty folders to the Recycle Bin/);
-  assert.match(preview.body, /Emptied folders|Empty folders removed/);
+  assert.match(preview.body, /Empty folders to send to the Recycle Bin/);
+  assert.match(preview.body, /Empty folders to remove/);
   const first = fingerprintOf(preview.body);
   assert.ok(first);
   assert.deepStrictEqual(tree(dir), before);

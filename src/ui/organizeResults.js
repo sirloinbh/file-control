@@ -54,45 +54,51 @@ function resultHead(result) {
   return html`${targetLine(result)}${result.dryRun ? html`<p>${badge('warning', 'Preview')} Nothing has been changed yet.</p>` : ''}`;
 }
 
+// What a preview would do is worded as the future, what a run did as the past (#485).
+const wording = (result, future, past) => (result.dryRun ? future : past);
+
 function flattenView(result) {
   const t = result.target;
+  const moved = wording(result, 'To move', 'Moved');
   const moves = result.moved.map((move) => ({
     from: move.from,
     name: move.name,
     notes: [move.fromFolder && { text: 'Folder name used', status: 'done' }, move.numbered && { text: 'Number added', status: 'warning' }].filter(Boolean),
   }));
   return html`${resultHead(result)}${summaryCards([
-    { label: 'Moved', value: result.moved.length, tone: 'ok' },
+    { label: moved, value: result.moved.length, tone: 'ok' },
     { label: 'Left in place', value: result.stay.length },
     { label: 'Skipped', value: result.skipped.length, tone: result.skipped.length > 0 ? 'warning' : undefined },
     { label: 'Failed', value: result.failed.length, tone: result.failed.length > 0 ? 'error' : undefined },
-    { label: 'Empty folders removed', value: result.removedFolders.length },
-    { label: 'Folders kept', value: result.keptFolders.length, tone: result.keptFolders.length > 0 ? 'warning' : undefined },
+    { label: wording(result, 'Empty folders to remove', 'Empty folders removed'), value: result.removedFolders.length },
+    { label: wording(result, 'Folders to keep', 'Folders kept'), value: result.keptFolders.length, tone: result.keptFolders.length > 0 ? 'warning' : undefined },
   ])}
 ${section('Failed', result.failed.length, reasonTable(t, result.failed))}
 ${section('Skipped', result.skipped.length, reasonTable(t, result.skipped))}
-${section('Folders kept', result.keptFolders.length, reasonTable(t, result.keptFolders, 'Folder'))}
-${section('Moved', result.moved.length, renameTable(t, moves), { always: true })}
-${section('Empty folders to the Recycle Bin', result.removedFolders.length, table([{ label: 'Folder' }], result.removedFolders.map((folder) => [relativeTo(t, folder)])))}`;
+${section(wording(result, 'Folders to keep', 'Folders kept'), result.keptFolders.length, reasonTable(t, result.keptFolders, 'Folder'))}
+${section(moved, result.moved.length, renameTable(t, moves), { always: true })}
+${section(wording(result, 'Empty folders to send to the Recycle Bin', 'Empty folders sent to the Recycle Bin'), result.removedFolders.length, table([{ label: 'Folder' }], result.removedFolders.map((folder) => [relativeTo(t, folder)])))}`;
 }
 
 function collapseView(result) {
   const t = result.target;
+  const collapsed = wording(result, 'To collapse', 'Collapsed');
   const rows = result.collapsed.map((item) => [relativeTo(t, item.leaf), relativeTo(t, item.dest)]);
   return html`${resultHead(result)}${summaryCards([
-    { label: 'Collapsed', value: result.collapsed.length, tone: 'ok' },
+    { label: collapsed, value: result.collapsed.length, tone: 'ok' },
     { label: 'Skipped', value: result.skipped.length, tone: result.skipped.length > 0 ? 'warning' : undefined },
     { label: 'Failed', value: result.failed.length, tone: result.failed.length > 0 ? 'error' : undefined },
   ])}
 ${section('Failed', result.failed.length, reasonTable(t, result.failed))}
 ${section('Skipped', result.skipped.length, reasonTable(t, result.skipped))}
-${section('Collapsed', result.collapsed.length, table([{ label: 'Inner folder', width: '50%' }, { label: 'New location' }], rows), { always: true })}`;
+${section(collapsed, result.collapsed.length, table([{ label: 'Inner folder', width: '50%' }, { label: 'New location' }], rows), { always: true })}`;
 }
 
 function normalizeView(result) {
   const t = result.target;
+  const renamed = wording(result, 'To rename', 'Renamed');
   return html`${resultHead(result)}${summaryCards([
-    { label: 'Renamed', value: result.renamed.length, tone: 'ok' },
+    { label: renamed, value: result.renamed.length, tone: 'ok' },
     { label: 'Lowercase words', value: result.inferred.length },
     { label: 'Clashes', value: result.conflicts.length, tone: result.conflicts.length > 0 ? 'warning' : undefined },
     { label: 'Skipped', value: result.skipped.length, tone: result.skipped.length > 0 ? 'warning' : undefined },
@@ -101,7 +107,7 @@ function normalizeView(result) {
 ${section('Failed', result.failed.length, reasonTable(t, result.failed))}
 ${section('Name clashes', result.conflicts.length, table([{ label: 'Path', width: '35%' }, { label: 'New name', width: '30%' }, { label: 'Reason' }], result.conflicts.map((item) => [relativeTo(t, item.path), highlightChange(path.basename(item.path), item.name), item.reason])))}
 ${section('Skipped', result.skipped.length, reasonTable(t, result.skipped))}
-${section('Renamed', result.renamed.length, renameTable(t, result.renamed), { always: true })}
+${section(renamed, result.renamed.length, renameTable(t, result.renamed), { always: true })}
 ${section('Left alone as lowercase words', result.inferred.length, renameTable(t, result.inferred.map((item) => ({ from: item.path, name: item.name }))))}`;
 }
 
@@ -109,6 +115,7 @@ const SOURCE_NAMES = { title: 'title', comment: 'comment', folder: 'folder name'
 
 function productNumberView(result) {
   const t = result.target;
+  const heading = wording(result, 'To rename', 'Renamed');
   const renamed = result.renamed.map((item) => ({
     from: item.from,
     name: item.name,
@@ -116,7 +123,7 @@ function productNumberView(result) {
     notes: [{ text: `Found in the ${SOURCE_NAMES[item.source] ?? item.source}`, status: 'done' }, item.note && { text: `Could not read metadata: ${item.note}`, status: 'warning' }].filter(Boolean),
   }));
   return html`${resultHead(result)}${summaryCards([
-    { label: 'Renamed', value: result.renamed.length, tone: 'ok' },
+    { label: heading, value: result.renamed.length, tone: 'ok' },
     { label: 'Already named', value: result.already.length },
     { label: 'Not found', value: result.notFound.length },
     { label: 'Disagreeing numbers', value: result.conflicts.length, tone: result.conflicts.length > 0 ? 'warning' : undefined },
@@ -126,7 +133,7 @@ function productNumberView(result) {
 ${section('Failed', result.failed.length, reasonTable(t, result.failed))}
 ${section('Numbers disagree', result.conflicts.length, table([{ label: 'Path', width: '45%' }, { label: 'Numbers' }], result.conflicts.map((item) => [relativeTo(t, item.path), html`${item.numbers.join(', ')}${item.note ? html` ${badge('warning', `Could not read metadata: ${item.note}`)}` : ''}`])))}
 ${section('Skipped', result.skipped.length, reasonTable(t, result.skipped))}
-${section('Renamed', result.renamed.length, renameTable(t, renamed), { always: true })}
+${section(heading, result.renamed.length, renameTable(t, renamed), { always: true })}
 ${section('Already named', result.already.length, table([{ label: 'Path', width: '60%' }, { label: 'Number' }], result.already.map((item) => [relativeTo(t, item.path), item.number])))}
 ${section('Not found', result.notFound.length, table([{ label: 'Path', width: '60%' }, { label: 'Note' }], result.notFound.map((item) => [relativeTo(t, item.path), item.note ?? ''])))}`;
 }

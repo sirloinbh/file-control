@@ -49,13 +49,13 @@ test('flatten preview result: summary cards, skipped above moved, added prefix m
   const result = overJson(flatten(dir, { dryRun: true }));
   const body = organizeResultView('flatten', result).text;
   assert.match(body, /Preview/);
-  assert.match(body, /<div class="value">3<\/div><div class="label">Moved<\/div>/);
+  assert.match(body, /<div class="value">3<\/div><div class="label">To move<\/div>/);
   assert.match(body, /<div class="value">1<\/div><div class="label">Skipped<\/div>/);
   assert.ok(body.includes('<mark>Show CD1 </mark>video.mp4'));
   assert.ok(body.includes('<mark>Show CD1 </mark>video.en.srt'));
   assert.ok(body.includes(path.join('Show', 'CD1', 'video.mp4')), 'the original is relative to the target');
   assert.ok(body.includes('b&amp;c'), 'names are escaped');
-  assert.ok(before(body, '<h2>Skipped', '<h2>Moved'), 'skipped is above moved');
+  assert.ok(before(body, '<h2>Skipped', '<h2>To move'), 'skipped is above moved');
   assert.match(body, /leftover from an earlier job/);
   // A section with no items (failed) is not made.
   assert.doesNotMatch(body, /<h2>Failed/);
@@ -75,7 +75,7 @@ test('flatten run result: failed and kept folders on top, with number added and 
   assert.match(body, /Folder name used/);
   assert.match(body, /Number added/);
   assert.ok(body.includes('a<mark> (2)</mark>.txt'));
-  assert.match(body, /<h2>Empty folders to the Recycle Bin/);
+  assert.match(body, /<h2>Empty folders sent to the Recycle Bin/);
 });
 
 test('collapse, normalize and product-number results also put failed and skipped on top and mark changed parts (#257)', () => {
@@ -85,7 +85,7 @@ test('collapse, normalize and product-number results also put failed and skipped
     collapsed: [{ leaf: 'D:\\t\\A\\A\\A', dest: 'D:\\t\\A' }],
     skipped: [{ path: 'D:\\t\\B', reason: 'The names differ.' }], failed: [],
   })).text;
-  assert.ok(before(collapse, '<h2>Skipped', '<h2>Collapsed'));
+  assert.ok(before(collapse, '<h2>Skipped', '<h2>To collapse'));
   assert.ok(collapse.includes(path.join('A', 'A', 'A')));
 
   const normalize = organizeResultView('normalize', overJson({
@@ -109,7 +109,7 @@ test('collapse, normalize and product-number results also put failed and skipped
   })).text;
   assert.ok(product.includes('<mark>ABC-123 </mark>movie.mp4'));
   assert.match(product, /Found in the title/);
-  assert.ok(before(product, '<h2>Numbers disagree', '<h2>Renamed'));
+  assert.ok(before(product, '<h2>Numbers disagree', '<h2>To rename'));
   assert.match(product, /AAA-001, BBB-002/);
   assert.match(product, /<h2>Already named/);
   assert.match(product, /<h2>Not found/);
@@ -126,4 +126,17 @@ test('the sidecars that are renamed with a video are named under it (#480)', () 
   const normalize = organizeResultView('normalize', overJson({ ...base, inferred: [], renamed: [{ from: 'D:\\t\\movie.mp4', name: 'ABC-123 movie.mp4', sidecars }] })).text;
   const product = organizeResultView('product-number', overJson({ ...base, already: [], notFound: [], renamed: [{ from: 'D:\\t\\movie.mp4', name: 'ABC-123 movie.mp4', source: 'title', note: null, sidecars }] })).text;
   for (const body of [normalize, product]) assert.ok(body.includes('and its sidecar: movie.ko.srt -&gt; ABC-123 movie.ko.srt'), body);
+});
+
+test('a preview is worded as the future and a run as the past, on cards and headings (#485)', () => {
+  const lists = Object.fromEntries(['moved', 'stay', 'skipped', 'failed', 'removedFolders', 'keptFolders', 'collapsed', 'renamed', 'inferred', 'conflicts', 'already', 'notFound'].map((name) => [name, []]));
+  const done = { flatten: ['To move', 'Moved'], collapse: ['To collapse', 'Collapsed'], normalize: ['To rename', 'Renamed'], 'product-number': ['To rename', 'Renamed'] };
+  assert.deepStrictEqual(Object.keys(done).sort(), [...ORGANIZE_COMMANDS].sort());
+  for (const [command, [future, past]] of Object.entries(done)) {
+    for (const [dryRun, shown, other] of [[true, future, past], [false, past, future]]) {
+      const body = organizeResultView(command, { target: 'D:\\t', dryRun, ...lists }).text;
+      assert.ok(body.includes(`<div class="label">${shown}</div>`) && body.includes(`<h2>${shown} `), `${command} ${dryRun}`);
+      assert.ok(!body.includes(`>${other}<`) && !body.includes(`<h2>${other} `), `${command} ${dryRun}`);
+    }
+  }
 });
