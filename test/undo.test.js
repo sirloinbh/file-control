@@ -475,15 +475,24 @@ test('plain undo stops at a removal that was killed in its first batch instead o
 
   assert.match(run('undo', `--run=${id}`, '--dry-run').report, /2 would be reversed, 0 not touched/);
   assert.deepStrictEqual(tree(dir), before);
-  // One of the two can not be restored yet, so the run stays open and the rest can be tried again.
-  const kept = bin.get(path.join(dir, '1.mp4'));
-  bin.delete(path.join(dir, '1.mp4'));
-  assert.ok(run('undo', `--run=${id}`).failure);
-  assert.throws(() => run('undo'), /1 of them/);
-  bin.set(path.join(dir, '1.mp4'), kept);
   assert.strictEqual(run('undo', `--run=${id}`).failure, undefined);
   assert.deepStrictEqual(tree(dir), ['f 1.mp4', 'f 2.mp4', 'f 3.mp4', 'f b.txt']);
   // Now the older run is the newest one that is left.
+  run('undo');
+  assert.ok(fs.existsSync(path.join(dir, 'a.txt')));
+});
+
+test('a file of a killed removal that is not in the Recycle Bin is reported and does not keep the run open (#468)', () => {
+  const dir = setup();
+  make(dir, ['a.txt']);
+  run('rename', path.join(dir, 'a.txt'), 'b.txt');
+  // 2.mp4 was never sent, and the person moved it away after the kill.
+  const id = killedRemoval(dir, ['1.mp4', '2.mp4'], ['1.mp4']);
+  fs.renameSync(path.join(dir, '2.mp4'), path.join(dir, 'kept.mp4'));
+  const outcome = run('undo', `--run=${id}`);
+  assert.strictEqual(outcome.failure, undefined);
+  assert.match(outcome.report, /\[irreversible\].*2\.mp4.*neither in place nor in the Recycle Bin/);
+  assert.ok(fs.existsSync(path.join(dir, '1.mp4')));
   run('undo');
   assert.ok(fs.existsSync(path.join(dir, 'a.txt')));
 });
@@ -492,7 +501,7 @@ test('undo of a killed removal says so when another file took the place of one t
   const dir = setup();
   const id = killedRemoval(dir, ['1.mp4'], ['1.mp4']);
   fs.writeFileSync(path.join(dir, '1.mp4'), 'a new file');
-  assert.match(run('undo', `--run=${id}`).report, /\[mismatch\].*exists again/);
+  assert.match(run('undo', `--run=${id}`).report, /\[irreversible\].*another or a changed file is there now/);
   assert.strictEqual(fs.readFileSync(path.join(dir, '1.mp4'), 'utf8'), 'a new file');
 });
 

@@ -6,4 +6,4 @@ Issue: https://github.com/sirloinbh/file-control/issues/468
 - `src/undo.js`: for a run without an end line, each item of the removal record that has no outcome and no step, and is not in place any more, counts as a recycle step. Plain `undo` stops at such a run and names it; `undo --run=<id>` restores the files.
 - `src/removalLog.js`: the record also has the modification time, so the right version is restored (#467).
 - Tests: `test/undo.test.js` with a journal cut off after the record.
-- Limit: a file that was sent and is no longer in the Recycle Bin keeps the run open, as a `[mismatch]`.
+- A file that is neither in place nor in the Recycle Bin may have been moved or changed by the person after the kill. It is reported as `[irreversible]` and does not keep the run open.
