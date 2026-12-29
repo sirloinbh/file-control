@@ -85,6 +85,9 @@ function ownedSidecars(entries, guarded) {
   return owned;
 }
 
+// Why a sidecar stays where it is.
+const withVideo = (video) => `Left with its video ${path.basename(video)}`;
+
 // A destination folder name must be a real folder: a file with that name (or a link) is in the way.
 function folderBlock(target, name) {
   const stat = fs.lstatSync(path.join(target, name), { throwIfNoEntry: false });
@@ -95,7 +98,8 @@ function folderBlock(target, name) {
 // Windows refuses a path of 260 characters or more in many programs, so a move that would make one is skipped.
 const MAX_PATH = 259;
 
-// rule(file) gets { name, path, real (the checked real path), relative, stat } and returns { folder } (a folder name, or 'a/b' for nested folders), { stay: reason } to leave the file where it is and report it, or { ignore: true } to leave it without a report line. A { folder, note } decision shows the note after the move in the report.
+// rule(file) gets { name, path, real (the checked real path), relative, stat, video } and returns { folder } (a folder name, or 'a/b' for nested folders), { stay: reason } to leave the file where it is and report it, or { ignore: true } to leave it without a report line. A { folder, note } decision shows the note after the move in the report.
+// video is given only for a sidecar of a video that the rule ignored (the photo of a Live Photo pair, #470); a sidecar of any other video goes with the video, and the rule is not asked.
 // It does not touch files. Returns { target, moves, stay, ignored, skipped }; stay is the count of files already in the right folder and ignored the count of files the rule does not concern.
 function planSortWith(dir, rule, { recursive = false } = {}) {
   const access = grant(dir, ['read', 'write']);
@@ -112,6 +116,69 @@ function planSortWith(dir, rule, { recursive = false } = {}) {
   const guarded = recursive ? guardFolders(target, entries) : new Map();
   const reported = new Set();
   const owned = ownedSidecars(entries, guarded);
+  // It plans one file and returns what became of it: 'moved', 'stay', 'ignored' or 'skipped'. video is the path of the video the file is a sidecar of, when the rule does not concern that video.
+  const place = (entry, name, video) => {
+    try {
+      const from = access.read(entry.path);
+      const stat = fs.lstatSync(from);
+      const decision = rule({ name, path: entry.path, real: from, relative: entry.relative, stat, ...(video === undefined ? {} : { video }) });
+      // ignore: the rule does not concern this file (a photo rule and a text file). It is counted but not listed.
+      if (decision.ignore) {
+        ignored++;
+        return 'ignored';
+      }
+      if (decision.stay !== undefined) {
+        skipped.push({ path: entry.path, reason: decision.stay });
+        return 'skipped';
+      }
+      const folders = decision.folder.split('/');
+      const toRelative = path.join(...folders, name);
+      // A file anywhere under its destination folder stays, so a second run does not flatten Videos/2020/a.mp4 into Videos/.
+      const dirKey = nameKey(path.dirname(entry.relative));
+      const destKey = nameKey(folders[0]);
+      if (dirKey === destKey || dirKey.startsWith(destKey + path.sep)) {
+        stay++;
+        return 'stay';
+      }
+      const block = folderBlock(target, folders[0]);
+      if (block !== undefined) {
+        skipped.push({ path: entry.path, reason: block });
+        return 'skipped';
+      }
+      if (path.join(target, toRelative).length > MAX_PATH) {
+        skipped.push({ path: entry.path, reason: 'Left in place because the new path would be too long.' });
+        return 'skipped';
+      }
+      const to = access.write(toRelative);
+      if (taken.has(nameKey(toRelative)) || fs.lstatSync(to, { throwIfNoEntry: false })) {
+        skipped.push({ path: entry.path, reason: `Left in place because ${path.join(...folders, name)} already exists.` });
+        return 'skipped';
+      }
+      // The sidecars of a video move to the same folder with it. A clash on any of them leaves the whole group in place.
+      const group = [{ from, to, folder: decision.folder, name, ...(decision.note === undefined ? {} : { note: decision.note }) }];
+      const clash = [];
+      for (const move of sidecarMoves(from, to)) {
+        const sidecarName = path.basename(move.to);
+        const sidecarRelative = path.join(...folders, sidecarName);
+        const sidecarTo = access.write(sidecarRelative);
+        if (taken.has(nameKey(sidecarRelative)) || fs.lstatSync(sidecarTo, { throwIfNoEntry: false })) clash.push(path.join(...folders, sidecarName));
+        else group.push({ from: move.from, to: sidecarTo, folder: decision.folder, name: sidecarName, note: `sidecar of ${name}`, of: from });
+      }
+      if (clash.length > 0) {
+        skipped.push({ path: entry.path, reason: `Left in place because ${clash[0]} already exists, and its sidecar files stay with it.` });
+        return 'skipped';
+      }
+      taken.add(nameKey(toRelative));
+      for (const move of group.slice(1)) taken.add(nameKey(path.join(...folders, move.name)));
+      moves.push(...group);
+      return 'moved';
+    } catch (err) {
+      skipped.push({ path: entry.path, reason: reasonOf(err) });
+      return 'skipped';
+    }
+  };
+  const sidecars = [];
+  const fates = new Map();
   for (const entry of entries) {
     const guard = guardOf(entry.relative, guarded);
     if (guard !== undefined) {
@@ -127,8 +194,11 @@ function planSortWith(dir, rule, { recursive = false } = {}) {
       continue;
     }
     if (entry.type !== 'file') continue;
-    // A sidecar of a video goes with its video, so it is handled when the video is.
-    if (owned.has(entry.path.toLowerCase())) continue;
+    // A sidecar of a video goes with its video, so it is looked at after the videos.
+    if (owned.has(entry.path.toLowerCase())) {
+      sidecars.push(entry);
+      continue;
+    }
     if (FOLDER_METADATA.test(name)) continue;
     if (LEFTOVER.test(name)) {
       skipped.push({ path: entry.path, reason: 'Left in place because it is a leftover of a failed move and must stay where the message said.' });
@@ -138,62 +208,17 @@ function planSortWith(dir, rule, { recursive = false } = {}) {
       skipped.push({ path: entry.path, reason: 'Left in place because it looks like an unfinished download.' });
       continue;
     }
-    try {
-      const from = access.read(entry.path);
-      const stat = fs.lstatSync(from);
-      const decision = rule({ name, path: entry.path, real: from, relative: entry.relative, stat });
-      // ignore: the rule does not concern this file (a photo rule and a text file). It is counted but not listed.
-      if (decision.ignore) {
-        ignored++;
-        continue;
-      }
-      if (decision.stay !== undefined) {
-        skipped.push({ path: entry.path, reason: decision.stay });
-        continue;
-      }
-      const folders = decision.folder.split('/');
-      const toRelative = path.join(...folders, name);
-      // A file anywhere under its destination folder stays, so a second run does not flatten Videos/2020/a.mp4 into Videos/.
-      const dirKey = nameKey(path.dirname(entry.relative));
-      const destKey = nameKey(folders[0]);
-      if (dirKey === destKey || dirKey.startsWith(destKey + path.sep)) {
-        stay++;
-        continue;
-      }
-      const block = folderBlock(target, folders[0]);
-      if (block !== undefined) {
-        skipped.push({ path: entry.path, reason: block });
-        continue;
-      }
-      if (path.join(target, toRelative).length > MAX_PATH) {
-        skipped.push({ path: entry.path, reason: 'Left in place because the new path would be too long.' });
-        continue;
-      }
-      const to = access.write(toRelative);
-      if (taken.has(nameKey(toRelative)) || fs.lstatSync(to, { throwIfNoEntry: false })) {
-        skipped.push({ path: entry.path, reason: `Left in place because ${path.join(...folders, name)} already exists.` });
-        continue;
-      }
-      // The sidecars of a video move to the same folder with it. A clash on any of them leaves the whole group in place.
-      const group = [{ from, to, folder: decision.folder, name, ...(decision.note === undefined ? {} : { note: decision.note }) }];
-      const clash = [];
-      for (const move of sidecarMoves(from, to)) {
-        const sidecarName = path.basename(move.to);
-        const sidecarRelative = path.join(...folders, sidecarName);
-        const sidecarTo = access.write(sidecarRelative);
-        if (taken.has(nameKey(sidecarRelative)) || fs.lstatSync(sidecarTo, { throwIfNoEntry: false })) clash.push(path.join(...folders, sidecarName));
-        else group.push({ from: move.from, to: sidecarTo, folder: decision.folder, name: sidecarName, note: `sidecar of ${name}`, of: from });
-      }
-      if (clash.length > 0) {
-        skipped.push({ path: entry.path, reason: `Left in place because ${clash[0]} already exists, and its sidecar files stay with it.` });
-        continue;
-      }
-      taken.add(nameKey(toRelative));
-      for (const move of group.slice(1)) taken.add(nameKey(path.join(...folders, move.name)));
-      moves.push(...group);
-    } catch (err) {
-      skipped.push({ path: entry.path, reason: reasonOf(err) });
-    }
+    fates.set(entry.path, place(entry, name));
+  }
+  // Every sidecar that did not go with its video is accounted for too, so no file is missing from the report (#470).
+  const moving = new Set(moves.map((move) => move.from.toLowerCase()));
+  for (const entry of sidecars) {
+    if (moving.has(entry.path.toLowerCase())) continue;
+    const video = owned.get(entry.path.toLowerCase());
+    const fate = fates.get(video);
+    if (fate === 'stay') stay++;
+    else if (fate === 'ignored') place(entry, path.basename(entry.relative), video);
+    else skipped.push({ path: entry.path, reason: `${withVideo(video)}.` });
   }
   return { target, moves, stay, ignored, skipped };
 }
@@ -255,4 +280,4 @@ function formatSort(result) {
   return lines.join('\n');
 }
 
-module.exports = { KINDS, OTHER_FOLDER, RULES, kindFolder, monthFolder, planSortWith, applySort, sortBy, formatSort };
+module.exports = { KINDS, OTHER_FOLDER, RULES, kindFolder, monthFolder, planSortWith, applySort, sortBy, formatSort, withVideo };

@@ -13,7 +13,7 @@ const path = require('node:path');
 const { FcError } = require('./commands');
 const { mismatchHints, MAX_RECYCLE_SIZE } = require('./removal');
 const { planRemoval: planJunk, sendJunk, formatSize } = require('./junk');
-const { planSortWith, applySort, kindFolder } = require('./sort');
+const { planSortWith, applySort, kindFolder, withVideo } = require('./sort');
 const { REMOVAL_LOG } = require('./removalLog');
 const { photoFolder } = require('./sortPhotos');
 const { docFolder } = require('./sortDocs');
@@ -76,6 +76,8 @@ function planClean(dir, { older, now, maxSize = MAX_RECYCLE_SIZE } = {}) {
   const rule = (file) => {
     // The removal logs this command and the other remove commands write into the folder stay where they are.
     if (junkKeys.has(key(file.path)) || junkKeys.has(key(file.real)) || REMOVAL_LOG.test(file.name)) return { ignore: true };
+    // The rule ignores a video only when it is junk, and its sidecars are not sorted away from it (#470).
+    if (file.video !== undefined) return { stay: `${withVideo(file.video)}, which is on the junk list.` };
     stamps.set(file.real, stampOf(file.stat));
     const photo = photoFolder(file);
     if (!photo.ignore) {

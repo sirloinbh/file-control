@@ -132,3 +132,22 @@ test('--recursive: a screenshot in a subfolder goes to Screenshots even with an 
   run(['sort-photos', dir, '--recursive']);
   assert.deepStrictEqual(listAll(dir), ['Screenshots', 'Screenshots/Screenshot_1.jpg', 'trip']);
 });
+
+// ---- a photo with the name of a video (#470) ----
+
+test('the photo of a Live Photo pair is moved by its date taken, and a thumbnail stays and is listed (#470)', () => {
+  const dir = tempDir();
+  put(dir, 'IMG_0001.JPG', samples.jpeg('2023:05:09 08:00:00'));
+  put(dir, 'IMG_0001.MOV', 'video');
+  put(dir, 'clip.mp4', 'video');
+  put(dir, 'clip.jpg', samples.plainJpeg());
+  put(dir, 'clip.srt', 'text');
+  const plan = sortPhotos(dir, { dryRun: true });
+  // Five files: each is in the moves, the list of skipped files or the count.
+  assert.strictEqual(plan.moved.length + plan.skipped.length + plan.ignored + plan.stay, 5);
+  assert.strictEqual(plan.ignored, 3);
+  const out = run(['sort-photos', dir]);
+  assert.match(out, /Move: IMG_0001\.JPG -> 2023[\\/]2023-05[\\/]IMG_0001\.JPG/);
+  assert.match(out, /Skipped: clip\.jpg \(Left with its video clip\.mp4 because it has no date taken/);
+  assert.deepStrictEqual(listAll(dir), ['2023', '2023/2023-05', '2023/2023-05/IMG_0001.JPG', 'IMG_0001.MOV', 'clip.jpg', 'clip.mp4', 'clip.srt']);
+});

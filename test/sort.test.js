@@ -10,6 +10,10 @@ const childProcess = require('node:child_process');
 // The temporary folder is under the AppData of the real user folder and is refused as a protected path, so the user folder is swapped with a fake path.
 test.mock.method(os, 'homedir', () => path.join(path.parse(os.tmpdir()).root, 'fc-no-such-home'));
 
+// npm test sends the journals of all test files to one folder, and undo takes the newest run there. The files run side by side, so this one keeps its runs apart.
+process.env.FCTL_JOURNAL_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-sort-journal-'));
+test.after(() => fs.rmSync(process.env.FCTL_JOURNAL_DIR, { recursive: true, force: true }));
+
 const { FcError } = require('../src/commands');
 const { kindFolder, monthFolder, planSortWith, sortBy, formatSort } = require('../src/sort');
 const { run } = require('../bin/fctl');
@@ -286,4 +290,17 @@ test('a recursive sort leaves a portable program and a hidden folder whole, and 
     ['secret', 'Left whole because it is a folder with the hidden attribute.'],
   ]);
   for (const name of ['App/tool.exe', 'App/lib.dll', 'App/data.bin', 'App/res/icon.png', 'secret/b.mp4', 'Videos/a.mp4', 'Installers/setup.exe', 'Other/loose.dll']) assert.ok(fs.existsSync(path.join(dir, name)), name);
+});
+
+// ---- no file is missing from the report (#470) ----
+
+test('the sidecars of a video that stays are counted or listed (#470)', () => {
+  const dir = tempDir();
+  make(dir, ['Videos/a.mp4', 'Videos/a.srt', 'b.mp4', 'b.srt', 'Videos/b.srt']);
+  const result = sortBy(dir, { by: 'kind', recursive: true });
+  // Videos/a.mp4 with its a.srt is in place. Videos/b.srt has no video next to it, so it goes by its own kind.
+  assert.strictEqual(result.stay, 2);
+  assert.match(formatSort(result), /Skipped: b\.mp4 \(Left in place because .*b\.srt already exists/);
+  assert.match(formatSort(result), /Skipped: b\.srt \(Left with its video b\.mp4\.\)/);
+  assert.strictEqual(result.moved.length + result.skipped.length + result.stay, 5);
 });
