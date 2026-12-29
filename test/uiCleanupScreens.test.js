@@ -365,4 +365,7 @@ test('a kept sidecar is named with its reason (#480)', () => {
   };
   const body = String(cleanup.views['remove-broken']({ command: 'remove-broken', result }));
   assert.match(body, /a\.srt<\/td>.*Kept because it changed just now\./s);
+  // A planned sidecar the run did not get to stays in the table, like a video (#309).
+  const cut = { ...result, confirmed: true, removed: result.removals, removedSidecars: [], sidecars: [{ path: 'D:\\v\\a.nfo', of: 'D:\\v\\a.mp4', size: 3, reason: 'sidecar of a.mp4' }] };
+  assert.match(String(cleanup.views['remove-broken']({ command: 'remove-broken', result: cut })), /a\.nfo<\/td><td><span[^>]*>Not attempted/);
 });
