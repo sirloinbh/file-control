@@ -10,6 +10,10 @@ const childProcess = require('node:child_process');
 // The temporary folder is under the AppData of the real user folder and is refused as a protected path, so the user folder is swapped with a fake path.
 test.mock.method(os, 'homedir', () => path.join(path.parse(os.tmpdir()).root, 'fc-no-such-home'));
 
+// npm test sends the journals of all test files to one folder, and undo takes the newest run there. The files run side by side, so this one keeps its runs apart.
+process.env.FCTL_JOURNAL_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-sort-journal-'));
+test.after(() => fs.rmSync(process.env.FCTL_JOURNAL_DIR, { recursive: true, force: true }));
+
 const { FcError } = require('../src/commands');
 const { kindFolder, monthFolder, planSortWith, sortBy, formatSort } = require('../src/sort');
 const { run } = require('../bin/fctl');
