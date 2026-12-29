@@ -578,7 +578,7 @@ test('rm that fails midway lists what was removed, and a partly deleted folder i
   assert.throws(() => run('rm', '--permanent', ...all), (err) => /locked\nItems already handled:\nDelete permanently: .*a\.txt$/.test(err.message));
   assert.deepStrictEqual(lastSteps('rm'), [['delete', 'a.txt', undefined, undefined]]);
   assert.throws(() => run('rm', '--permanent', path.join(dir, 'c.txt'), path.join(dir, 'folder')), /Could not fully delete .*folder \(EBUSY\)[^]*Items already handled:\nDelete permanently: .*c\.txt$/);
-  assert.match(run('undo').report, /folder was partly deleted permanently/);
+  assert.match(run('undo').report, /folder may be partly deleted permanently/);
   assert.ok(fs.existsSync(path.join(dir, 'folder', 'y.txt')));
 });
 
