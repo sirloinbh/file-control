@@ -15,11 +15,20 @@ delete process.env.FCTL_JOURNAL_DIR;
 delete process.env.NODE_TEST_CONTEXT;
 
 const realExecFileSync = childProcess.execFileSync;
+// The Downloads folder the faked registry gives.
+let downloads;
 test.mock.method(childProcess, 'execFileSync', (file, args, options) => {
   const env = options?.env ?? {};
+  // The real Downloads folder of this PC must never be found.
+  if (path.basename(file) === 'reg.exe') {
+    if (downloads === undefined) throw new Error('key not found');
+    return `X    REG_EXPAND_SZ    ${downloads}\r\n`;
+  }
   const state = volumeStateAnswer(env, () => 'True|Fixed\r\n');
   if (state !== undefined) return state;
   if (env.FC_RECYCLE_FILES !== undefined) return fakeRecycleFiles(options, () => {});
+  // Nothing is really in the Recycle Bin, so undo finds nothing to restore.
+  if (env.FC_RESTORE !== undefined) return 'notfound\r\n';
   if (env.FC_TARGET !== undefined) {
     fs.rmSync(env.FC_TARGET, { recursive: true });
     return undefined;
@@ -217,4 +226,29 @@ test('a journal folder that is a link is not written through', (t) => {
   assert.match(out.report, /could not write the change journal/);
   assert.deepStrictEqual(fs.readdirSync(elsewhere), []);
   assert.ok(fs.existsSync(path.join(dir, 'b.txt')));
+});
+
+test('clean-downloads without a folder keeps it in the Downloads folder, and undo --target finds it there (#458)', { skip: process.platform !== 'win32' }, (t) => {
+  const root = tempDir();
+  make(root, ['Downloads/a.pdf', 'Downloads/movie.mp4', 'Downloads/old.tmp', 'work/keep.txt']);
+  downloads = path.join(root, 'Downloads');
+  // A file made just now is not junk yet, so the clock goes 2 days on.
+  const now = Date.now;
+  t.mock.method(Date, 'now', () => now() + 2 * 24 * 60 * 60 * 1000);
+  const before = process.cwd();
+  process.chdir(path.join(root, 'work'));
+  try {
+    const value = /--yes=([0-9a-f]+)/.exec(run('clean-downloads').report)[1];
+    assert.deepStrictEqual(journalFolders(root), []);
+    const outcome = run('clean-downloads', `--yes=${value}`);
+    assert.strictEqual(outcome.failure, undefined);
+    assert.ok(!fs.existsSync(path.join(downloads, 'old.tmp')));
+    assert.deepStrictEqual(journalFolders(root), ['Downloads']);
+    assert.ok(runsIn(downloads).includes('clean-downloads'));
+    run('undo', `--target=${downloads}`);
+    assert.deepStrictEqual(fs.readdirSync(downloads).filter((name) => name !== '.fctl-journal' && !fs.statSync(path.join(downloads, name)).isDirectory()).sort(), ['a.pdf', 'movie.mp4']);
+  } finally {
+    process.chdir(before);
+    downloads = undefined;
+  }
 });
