@@ -1747,6 +1747,12 @@ test('rename refuses the name of another hard link of the same file, however it 
   // A hard-linked file can still change its own case.
   fc.rename(p('a.txt'), 'A.txt');
   assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['A.txt', 'b.txt']);
+  // The item typed in another case than on disk is still the item itself, never one to replace.
+  recycled.length = 0;
+  fc.rename(p('a.txt'), 'A.txt', { force: true });
+  fc.rename(p('a.txt'), 'A.txt');
+  assert.deepStrictEqual(recycled, []);
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['A.txt', 'b.txt']);
 });
 
 test('rename --force sends the replaced file to the Recycle Bin, and --permanent does not (#465)', { skip: !isWindows }, () => {
