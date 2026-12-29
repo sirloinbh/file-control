@@ -26,41 +26,64 @@ function isVideoPath(file) {
   return isVideoName(file) && fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() === true;
 }
 
-// The sidecars of one video file: [{ path, suffix }]. suffix is what follows the base name (".srt", ".ko.srt"), so the same suffix goes after the new base name.
-function findSidecars(video) {
-  if (!isVideoName(video)) return [];
-  const dir = path.dirname(video);
-  const own = path.basename(video);
-  const base = path.basename(own, path.extname(own));
-  const lowBase = base.toLowerCase();
+// What a folder holds for the sidecar rule, by lower-case base name: videos (base -> the video names with that base) and sidecars (base -> [{ name, suffix, stem }]).
+// stem is the whole name before the extension: abc.en for abc.en.srt, which is listed under both abc.en and abc. A folder that cannot be read holds nothing.
+function indexFolder(dir) {
+  const videos = new Map();
+  const sidecars = new Map();
+  const add = (map, key, value) => (map.has(key) ? map.get(key).push(value) : map.set(key, [value]));
   let names;
   try {
     names = fs.readdirSync(dir);
   } catch {
-    return [];
+    return { videos, sidecars };
   }
-  // .ts and .mts need a content check to be called video, but they still own a base name, so a subtitle shared with one is not taken away from it.
-  const owner = (name) => isVideoName(name) || require('./video').TRANSPORT_EXTENSIONS.has(path.extname(name).toLowerCase());
-  const videoBases = names.filter(owner).map((name) => ({ name, base: path.basename(name, path.extname(name)).toLowerCase() }));
-  // Another video with the same base name would lose its subtitle if this video took it away.
-  if (videoBases.some((other) => other.name.toLowerCase() !== own.toLowerCase() && other.base === lowBase)) return [];
-  const found = [];
   for (const name of names) {
-    if (!name.toLowerCase().startsWith(`${lowBase}.`)) continue;
-    const suffix = name.slice(base.length);
+    // .ts and .mts need a content check to be called video, but they still own a base name, so a subtitle shared with one is not taken away from it.
+    if (isVideoName(name) || require('./video').TRANSPORT_EXTENSIONS.has(path.extname(name).toLowerCase())) {
+      add(videos, path.basename(name, path.extname(name)).toLowerCase(), name.toLowerCase());
+    }
     // path.extname('.srt') is '' (a name that starts with a dot has no extension), so the last dot is used.
-    const extension = suffix.slice(suffix.lastIndexOf('.')).toLowerCase();
-    const middle = suffix.slice(0, suffix.length - extension.length);
-    const subtitle = SUBTITLE_EXTENSIONS.has(extension) && (middle === '' || LANGUAGE_TAG.test(middle.slice(1)));
-    const other = OTHER_EXTENSIONS.has(extension) && middle === '';
-    if (!subtitle && !other) continue;
-    // abc.en.srt belongs to abc.en.mp4 when that video exists.
-    if (middle !== '' && videoBases.some((v) => v.base === `${lowBase}${middle.toLowerCase()}`)) continue;
-    const full = path.join(dir, name);
-    if (fs.lstatSync(full, { throwIfNoEntry: false })?.isFile() === true) found.push({ path: full, suffix });
+    const dot = name.lastIndexOf('.');
+    if (dot === -1) continue;
+    const extension = name.slice(dot).toLowerCase();
+    const subtitle = SUBTITLE_EXTENSIONS.has(extension);
+    if (!subtitle && !OTHER_EXTENSIONS.has(extension)) continue;
+    const stem = name.slice(0, dot);
+    const entry = (base) => add(sidecars, base.toLowerCase(), { name, suffix: name.slice(base.length), stem: stem.toLowerCase() });
+    entry(stem);
+    const tag = stem.lastIndexOf('.');
+    if (subtitle && tag !== -1 && LANGUAGE_TAG.test(stem.slice(tag + 1))) entry(stem.slice(0, tag));
   }
-  return found.sort((a, b) => (a.suffix < b.suffix ? -1 : 1));
+  return { videos, sidecars };
 }
+
+// It makes a findSidecars that reads each folder only once, for a pass over many videos (#478). It keeps what it read, so use one per planning pass and never across a change of the files.
+// Each sidecar it returns is looked at on disk at that moment.
+function sidecarFinder() {
+  const folders = new Map();
+  return (video) => {
+    if (!isVideoName(video)) return [];
+    const dir = path.dirname(video);
+    const own = path.basename(video).toLowerCase();
+    const base = path.basename(video, path.extname(video)).toLowerCase();
+    if (!folders.has(dir)) folders.set(dir, indexFolder(dir));
+    const { videos, sidecars } = folders.get(dir);
+    // Another video with the same base name would lose its subtitle if this video took it away.
+    if (videos.get(base)?.some((name) => name !== own)) return [];
+    const found = [];
+    for (const { name, suffix, stem } of sidecars.get(base) ?? []) {
+      // abc.en.srt belongs to abc.en.mp4 when that video exists.
+      if (stem !== base && videos.has(stem)) continue;
+      const full = path.join(dir, name);
+      if (fs.lstatSync(full, { throwIfNoEntry: false })?.isFile() === true) found.push({ path: full, suffix });
+    }
+    return found.sort((x, y) => (x.suffix < y.suffix ? -1 : 1));
+  };
+}
+
+// The sidecars of one video file: [{ path, suffix }]. suffix is what follows the base name (".srt", ".ko.srt"), so the same suffix goes after the new base name.
+const findSidecars = (video) => sidecarFinder()(video);
 
 // Where a sidecar goes when its video goes to videoTo: next to the new video, with the new base name and the same suffix.
 function sidecarTarget(videoTo, sidecar) {
@@ -68,10 +91,10 @@ function sidecarTarget(videoTo, sidecar) {
   return path.join(path.dirname(videoTo), path.basename(videoTo, extension) + sidecar.suffix);
 }
 
-// The sidecar moves of a video move: [{ from, to, suffix }].
-function sidecarMoves(videoFrom, videoTo) {
+// The sidecar moves of a video move: [{ from, to, suffix }]. A pass over many videos gives its own sidecarFinder() as find.
+function sidecarMoves(videoFrom, videoTo, find = findSidecars) {
   // A move to the same name (the base name did not change, as in rename a.mp4 a.mkv) is not a move.
-  return findSidecars(videoFrom).map((sidecar) => ({ from: sidecar.path, to: sidecarTarget(videoTo, sidecar), suffix: sidecar.suffix })).filter((move) => move.from !== move.to);
+  return find(videoFrom).map((sidecar) => ({ from: sidecar.path, to: sidecarTarget(videoTo, sidecar), suffix: sidecar.suffix })).filter((move) => move.from !== move.to);
 }
 
 // Whether two paths are the same item (a rename that only changes the case leads to itself).
@@ -97,10 +120,11 @@ function clashOf(moves, claimed = new Set()) {
 function withSidecarPaths(targets) {
   const listed = new Set(targets.map((target) => path.resolve(target).toLowerCase()));
   const result = [];
+  const find = sidecarFinder();
   for (const target of targets) {
     result.push(target);
     if (!isVideoPath(target)) continue;
-    for (const sidecar of findSidecars(path.resolve(target))) {
+    for (const sidecar of find(path.resolve(target))) {
       if (!listed.has(sidecar.path.toLowerCase())) {
         listed.add(sidecar.path.toLowerCase());
         result.push(sidecar.path);
@@ -110,4 +134,4 @@ function withSidecarPaths(targets) {
   return result;
 }
 
-module.exports = { withSidecarPaths, SUBTITLE_EXTENSIONS, OTHER_EXTENSIONS, isVideoPath, findSidecars, sidecarTarget, sidecarMoves, clashOf, sameItem };
+module.exports = { withSidecarPaths, SUBTITLE_EXTENSIONS, OTHER_EXTENSIONS, isVideoPath, findSidecars, sidecarFinder, sidecarTarget, sidecarMoves, clashOf, sameItem };

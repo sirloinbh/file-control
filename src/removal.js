@@ -14,7 +14,7 @@ const { writeRemovalLog, updateRemovalLog } = require('./removalLog');
 const journal = require('./journal');
 const { hold } = require('./recycleGate');
 const { markerFinder, markerReason } = require('./downloadMarker');
-const { findSidecars } = require('./sidecar');
+const { sidecarFinder } = require('./sidecar');
 
 // A file changed more recently than this may be downloading, so it is kept.
 const RECENT_MS = 5 * 60 * 1000;
@@ -144,8 +144,9 @@ function planSafeRemovals(candidates, access, options = {}) {
 // A sidecar that is itself a candidate or a removal is not added twice. One that fails a check is kept, with the reason, in plan.sidecarKept.
 function attachSidecars(plan, access, { checkedAt, state, maxSize, markerOf, pathProblem }) {
   const listed = new Set(plan.removals.map((removal) => removal.path.toLowerCase()));
+  const find = sidecarFinder();
   for (const removal of plan.removals) {
-    for (const sidecar of findSidecars(removal.path)) {
+    for (const sidecar of find(removal.path)) {
       if (listed.has(sidecar.path.toLowerCase())) continue;
       listed.add(sidecar.path.toLowerCase());
       const of = removal.path;
