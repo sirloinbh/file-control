@@ -444,3 +444,87 @@ test('a recycle step of an old journal without a stamp still restores, with a no
   assert.match(outcome.report, /Restore from the Recycle Bin: .*no size and time/);
   assert.strictEqual(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'a.txt');
 });
+
+// A run that was killed in the middle of a removal batch: the record is written, `sent` went to the (fake) Recycle Bin, and there is no outcome, no end line and no step for them.
+function killedRemoval(dir, names, sent) {
+  make(dir, names);
+  const opened = journal.begin('remove-broken', [dir], {});
+  const { writeRemovalLog } = require('../src/removalLog');
+  writeRemovalLog(dir, 'broken files', names.map((name) => ({ path: path.join(dir, name), reason: 'test' })));
+  for (const name of sent) {
+    const file = path.join(dir, name);
+    bin.set(file, { stamp: journal.stampOf(file), content: fs.readFileSync(file) });
+    fs.rmSync(file);
+  }
+  const { runId, file } = opened;
+  journal.finish(opened);
+  // The kill: no end line.
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').filter((line) => !line.includes('"type":"end"')).join('\n'));
+  return runId;
+}
+
+test('plain undo stops at a removal that was killed in its first batch instead of reversing an older run (#468)', () => {
+  const dir = setup();
+  make(dir, ['a.txt']);
+  run('rename', path.join(dir, 'a.txt'), 'b.txt');
+  const id = killedRemoval(dir, ['1.mp4', '2.mp4', '3.mp4'], ['1.mp4', '2.mp4']);
+  const before = tree(dir);
+  assert.throws(() => run('undo'), (err) => err.message.includes(id) && /remove-broken.*was interrupted.*2 of them/.test(err.message));
+  assert.deepStrictEqual(tree(dir), before);
+  assert.match(run('undo', '--list').report, new RegExp(`${id}.*interrupted.*2 more removed without a step`));
+
+  assert.match(run('undo', `--run=${id}`, '--dry-run').report, /Restore from the Recycle Bin, if it is there: .*2 would be reversed, 0 not touched/s);
+  assert.deepStrictEqual(tree(dir), before);
+  assert.strictEqual(run('undo', `--run=${id}`).failure, undefined);
+  assert.deepStrictEqual(tree(dir), ['f 1.mp4', 'f 2.mp4', 'f 3.mp4', 'f b.txt']);
+  // Now the older run is the newest one that is left.
+  run('undo');
+  assert.ok(fs.existsSync(path.join(dir, 'a.txt')));
+});
+
+test('a file of a killed removal that is not in the Recycle Bin is reported and does not keep the run open (#468)', () => {
+  const dir = setup();
+  make(dir, ['a.txt']);
+  run('rename', path.join(dir, 'a.txt'), 'b.txt');
+  // 2.mp4 was never sent, and the person moved it away after the kill.
+  const id = killedRemoval(dir, ['1.mp4', '2.mp4'], ['1.mp4']);
+  fs.renameSync(path.join(dir, '2.mp4'), path.join(dir, 'kept.mp4'));
+  const outcome = run('undo', `--run=${id}`);
+  assert.strictEqual(outcome.failure, undefined);
+  assert.match(outcome.report, /\[irreversible\].*2\.mp4.*neither in place nor in the Recycle Bin/);
+  assert.ok(fs.existsSync(path.join(dir, '1.mp4')));
+  run('undo');
+  assert.ok(fs.existsSync(path.join(dir, 'a.txt')));
+});
+
+test('undo of a killed removal says so when another file took the place of one that was sent (#468)', () => {
+  const dir = setup();
+  const id = killedRemoval(dir, ['1.mp4'], ['1.mp4']);
+  fs.writeFileSync(path.join(dir, '1.mp4'), 'a new file');
+  assert.match(run('undo', `--run=${id}`).report, /\[irreversible\].*another or a changed file is there now/);
+  assert.strictEqual(fs.readFileSync(path.join(dir, '1.mp4'), 'utf8'), 'a new file');
+});
+
+test('a removal that was killed before it sent anything does not stop undo (#468)', () => {
+  const dir = setup();
+  make(dir, ['a.txt']);
+  run('rename', path.join(dir, 'a.txt'), 'b.txt');
+  killedRemoval(dir, ['1.mp4'], []);
+  run('undo');
+  assert.ok(fs.existsSync(path.join(dir, 'a.txt')) && fs.existsSync(path.join(dir, '1.mp4')));
+});
+
+test('a removal record with a network path is neither looked at nor followed (#468)', (t) => {
+  const dir = setup();
+  const id = killedRemoval(dir, ['1.mp4'], ['1.mp4']);
+  const { file } = listRuns().find((r) => r.id === id);
+  const far = '\\\\server.invalid\\share\\1.mp4';
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(JSON.stringify(path.join(dir, '1.mp4')), () => JSON.stringify(far)));
+  const lstatSync = fs.lstatSync;
+  t.mock.method(fs, 'lstatSync', (p, options) => {
+    assert.ok(!String(p).includes('server.invalid'), 'the network path was looked at');
+    return lstatSync(p, options);
+  });
+  assert.match(run('undo', '--list').report, /1 more removed/);
+  assert.match(run('undo', `--run=${id}`).report, /\[mismatch\].*not a full local path/);
+});

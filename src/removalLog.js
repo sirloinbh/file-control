@@ -37,7 +37,7 @@ function describeItem(access, item) {
   if (!stat.isFile()) throw new FcError(`Cannot record it because it is not a file: ${label}`);
   if (REMOVAL_LOG.test(path.basename(real))) throw new FcError(`A removal log cannot be a removal target: ${label}`);
   if (real.split(path.sep).some((part) => part.toLowerCase() === journal.JOURNAL_FOLDER)) throw new FcError(`The change journal cannot be a removal target: ${label}`);
-  return { path: real, size: stat.size, reason: item.reason, outcome: 'pending', ...(item.details === undefined ? {} : { details: item.details }) };
+  return { path: real, size: stat.size, mtimeMs: journal.stampOf(real)?.mtimeMs, reason: item.reason, outcome: 'pending', ...(item.details === undefined ? {} : { details: item.details }) };
 }
 
 function describeItems(access, items) {
@@ -62,7 +62,7 @@ function serialize(record) {
   }
 }
 
-// Before removal, it writes the path, size, and reason of the targets into the change journal of the current run (#415), flushed to the disk. It does not delete files.
+// Before removal, it writes the path, size, modification time, and reason of the targets into the change journal of the current run (#415), flushed to the disk. It does not delete files.
 // Why JSON: whatever characters the name and reason contain, they can be restored as they are, and a file name starting with = is never run as a formula.
 //
 // kind: the removal kind (for example 'broken files'). items: a list of { path, reason, details? }.
