@@ -63,6 +63,14 @@ const FIND_FLAGS = ['larger', 'smaller', 'older', 'newer', 'ext', 'name', 'sort'
 const DU_FLAGS = ['depth', 'top'];
 const VALUE_FLAG_FIELDS = { 'min-height': 'lowQuality', 'min-bitrate': 'lowQuality', by: 'sortBy', run: 'undo', target: 'undo', replace: 'renamePattern', number: 'renamePattern', case: 'renamePattern', ...Object.fromEntries(DU_FLAGS.map((flag) => [flag, 'du'])), ...Object.fromEntries(FIND_FLAGS.map((flag) => [flag, 'find'])), older: 'older' };
 const VALUE_FLAGS = new Set(Object.keys(VALUE_FLAG_FIELDS));
+// Options without a value and the command field that allows each one, or null when a rule of its own says where it belongs (#473).
+const SWITCH_FIELDS = { force: 'force', permanent: 'permanent', 'dry-run': null, help: null, 'remove-archives': 'removeArchives', yes: 'yes', 'include-lowercase': 'includeLowercase', recursive: 'recursive', 'date-prefix': 'renamePattern', 'no-sidecars': 'sidecars', list: 'undo' };
+const SWITCHES = new Set(Object.keys(SWITCH_FIELDS));
+
+// The options, with and without a value, that the table allows on a command.
+function optionsOf(command) {
+  return Object.entries({ ...VALUE_FLAG_FIELDS, ...SWITCH_FIELDS }).filter(([, field]) => field !== null && command[field]).map(([flag]) => flag);
+}
 
 // The rules in the order they are checked. It returns the message of the first option that does not belong to the command, otherwise undefined.
 // Only the basic commands are looked at for --force and --permanent; the whole-target commands refuse both in checkWholeTarget of src/execute.js.
@@ -86,4 +94,4 @@ function misplacedFlagMessage(command, flags) {
   ].find((message) => message !== undefined);
 }
 
-module.exports = { COMMANDS, VALUE_FLAGS, FIND_FLAGS, DU_FLAGS, helpCommandLines, misplacedFlagMessage };
+module.exports = { COMMANDS, VALUE_FLAGS, SWITCHES, optionsOf, FIND_FLAGS, DU_FLAGS, helpCommandLines, misplacedFlagMessage };
