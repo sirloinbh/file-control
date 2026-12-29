@@ -266,3 +266,26 @@ test('the preview page of a --force run lists what will be overwritten, escaped 
   assert.ok(render('cp', destinations).includes('a folder is merged'));
   assert.ok(render('cp', [destinations[3]]).includes('nothing is overwritten'));
 });
+
+test('a preview and a run differ in the title, the heading and the first notice (#485)', () => {
+  const jobs = fakeJobs();
+  const render = (mode, outcome = {}) => String(resultPage(jobs, {
+    id: 'p', argv: ['rm', 'D:\\a'], mode, status: 'done', startedAt: 0, endedAt: 1, lines: [], droppedLines: 0, error: null,
+    outcome: { command: 'rm', report: 'r', result: { items: [] }, fingerprint: FP, ...outcome },
+  }, { specs: [spec], tokenField: '' }));
+  const firstAlert = (body) => body.match(/<div class="alert alert-(\w+)"[^>]*>([^<]*)/).slice(1);
+  for (const body of [render('preview'), render('run', { repreview: true })]) {
+    assert.match(body, /<title>Preview: Delete - fctl<\/title>/);
+    assert.match(body, /<h1>Preview: Delete<\/h1>/);
+    assert.deepStrictEqual(firstAlert(body), ['info', 'Preview only. Nothing has been changed yet.']);
+    assert.ok(!body.includes('Done.'));
+  }
+  const run = render('run');
+  assert.match(run, /<title>Result: Delete - fctl<\/title>/);
+  assert.match(run, /<h1>Result: Delete<\/h1>/);
+  assert.deepStrictEqual(firstAlert(run), ['success', 'Done.']);
+  // A preview that failed in part says both.
+  const partial = render('preview', { failure: { message: 'Failed on 1 item.' } });
+  assert.deepStrictEqual(firstAlert(partial), ['info', 'Preview only. Nothing has been changed yet.']);
+  assert.ok(partial.includes('Failed on 1 item.'));
+});

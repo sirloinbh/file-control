@@ -144,7 +144,16 @@ ${runButton(jobs, spec.runLabel ?? 'Run')}
 </form>`;
 }
 
-// The notice above a result. A partial failure (failure) has a short message; the report is shown below it.
+// Whether a finished job changed nothing because it was a preview, or a run that made a new preview instead (#485).
+const isPreview = (job) => job.status === 'done' && (job.mode === 'preview' || job.outcome.repreview === true);
+
+// The notices above a result. A partial failure (failure) has a short message; the report is shown below it.
+function outcomeAlerts(job) {
+  const alert = outcomeAlert(job);
+  if (!isPreview(job)) return [alert];
+  return [{ kind: 'info', message: 'Preview only. Nothing has been changed yet.' }, ...(job.outcome.failure ? [alert] : [])];
+}
+
 function outcomeAlert(job) {
   if (job.status === 'error') {
     const detail = job.error && job.error.stderr ? `\n${String(job.error.stderr).trim()}` : '';
@@ -208,9 +217,9 @@ ${table([{ label: 'Destination' }, { label: 'Type', width: '14%' }, { label: 'It
 
 // The result page of a finished job. If views[command](outcome, job) exists, it shows that screen (a table and so on); otherwise it shows the same report text as the CLI.
 function resultPage(jobs, job, { available, views = {}, specs = [], tokenField = '' } = {}) {
-  const alert = job.status === 'stopped'
-    ? { kind: 'warning', message: 'Stopped. The job was stopped before it finished. Work already done (such as moved files) is not undone. Check the folder before running again.' }
-    : outcomeAlert(job);
+  const alerts = job.status === 'stopped'
+    ? [{ kind: 'warning', message: 'Stopped. The job was stopped before it finished. Work already done (such as moved files) is not undone. Check the folder before running again.' }]
+    : outcomeAlerts(job);
   let content = '';
   let before = '';
   let after = '';
@@ -218,7 +227,7 @@ function resultPage(jobs, job, { available, views = {}, specs = [], tokenField =
   if (job.status === 'done') {
     const { outcome } = job;
     if (spec && outcome.repreview) before = alertBox('warning', 'The folder changed after the preview, so nothing was changed. Check the new preview below, then run again.');
-    if (spec && (job.mode === 'preview' || outcome.repreview) && typeof outcome.fingerprint === 'string') after = runForm(spec, job, outcome, { tokenField, jobs });
+    if (spec && isPreview(job) && typeof outcome.fingerprint === 'string') after = runForm(spec, job, outcome, { tokenField, jobs });
     const view = outcome.command ? views[outcome.command] : undefined;
     if (view) {
       // A bug in a result view must not hide the preview and its Run form (built above): fall back to the plain report and say why (#318).
@@ -240,13 +249,15 @@ function resultPage(jobs, job, { available, views = {}, specs = [], tokenField =
       }
     }
   }
+  // The title and heading say whether this is a preview or a finished run (#485).
+  const title = job.status === 'error' ? 'Job failed' : job.status === 'stopped' ? 'Job stopped' : `${isPreview(job) ? 'Preview' : 'Result'}: ${spec?.title ?? job.outcome.command ?? job.argv[0]}`;
   const lines = job.lines.length > 0 || job.droppedLines > 0
     ? html`<details><summary>${job.lines.length + job.droppedLines} progress lines</summary>${allLinesBlock(job.lines, job.droppedLines)}</details>`
     : '';
   return page({
-    title: job.status === 'error' ? 'Job failed' : job.status === 'stopped' ? 'Job stopped' : 'Job result',
+    title,
     available,
-    alerts: [alert],
+    alerts,
     body: html`${commandLine(job)}
 <p class="muted">Elapsed ${formatElapsed(jobs.elapsed(job))}</p>
 ${before}${content}
