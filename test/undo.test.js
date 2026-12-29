@@ -692,3 +692,15 @@ test('undo of a finished rm of several files brings each one back once (#475)', 
   assert.match(run('undo').report, /3 reversed, 0 not touched/);
   for (const name of ['1.txt', '2.txt', 'sub/3.txt']) assert.ok(fs.existsSync(path.join(dir, name)), name);
 });
+
+test('an rm that stops leaves no file pending in the journal (#475)', () => {
+  const dir = setup();
+  make(dir, ['1.txt', '2.txt', 'sub/3.txt', '4.txt', 'later/x.txt', '5.txt', '6.txt']);
+  const p = (name) => path.join(dir, name);
+  // sub/3.txt goes with sub, so its batch fails for it and the command stops after that batch. 5.txt and 6.txt are never sent.
+  assert.throws(() => run('rm', ...['1.txt', '2.txt', 'sub', 'sub/3.txt', '4.txt', 'later', '5.txt', '6.txt'].map(p)), /Items already handled/);
+  const read = journal.readJournal(listRuns()[0].file);
+  const outcomes = Object.fromEntries(read.outcomes.map((update) => [path.basename(read.removal.items[update.index].path), update.outcome]));
+  assert.deepStrictEqual(outcomes, { '1.txt': 'removed', '2.txt': 'removed', '3.txt': 'failed', '4.txt': 'removed', '5.txt': 'failed', '6.txt': 'failed' });
+  assert.deepStrictEqual(tree(dir).filter((line) => line.startsWith('f ')).length, 3);
+});

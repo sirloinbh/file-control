@@ -15,7 +15,7 @@ module.exports = {
   ...pick(recycle, [
     'remove', 'recycleBinState', 'recycleBinStates', 'RECYCLE_STATES_SCRIPT', 'permanentDeleteReason', 'UNKNOWN_RECYCLE_LIMIT', 'RECYCLE_STATE_SCRIPT', 'RECYCLE_SCRIPT', 'previewRefusal',
     'sizeUpTo', 'hiddenOrSystemEntries', 'recycleEmptyFolders', 'RECYCLE_FOLDERS_SCRIPT', 'recycleFiles', 'RECYCLE_FILES_SCRIPT', 'permanentRefusal',
-    'batchFailure', 'FILE_BATCH', 'recycleFailureMessage', 'bareDeviceInside', 'MAX_RECYCLE_PATH', 'decodeReason', 'busyInside', 'recycleTarget',
+    'batchFailure', 'batchOutcome', 'FILE_BATCH', 'recycleFailureMessage', 'bareDeviceInside', 'MAX_RECYCLE_PATH', 'decodeReason', 'busyInside', 'recycleTarget',
   ]),
   ...pick(fsOps, [
     'formatSize', 'list', 'makeDir', 'writeFile', 'readFile', 'rename', 'move', 'copy', 'resolveDest', 'freshPath',

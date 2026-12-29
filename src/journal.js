@@ -158,9 +158,10 @@ function writeRemoval(line) {
 
 // The record of files that rm and extract-all are about to send in batches (#475). A run that is killed in the middle of a batch has no step for its files, and undo then finds them here (#468).
 // Unlike the record of the remove commands, one that cannot be written does not stop the command: the run says at its end that the journal could not be written.
-// It returns a function that takes the outcomes of a batch: [{ index, outcome: 'removed' | 'failed', error? }].
+// It returns { settle, close }. settle takes the outcomes of a batch: [{ index, outcome: 'removed' | 'failed' | 'unknown', error? }]; an unknown one stays pending, so undo still looks for it.
+// close, called once at the end, writes every file that was never sent as failed, so that only a kill or an unknown outcome leaves a file pending.
 function recordPending(kind, files) {
-  if (!active || active.muted > 0 || files.length === 0) return () => {};
+  if (!active || active.muted > 0 || files.length === 0) return { settle: () => {}, close: () => {} };
   const write = (line) => {
     try {
       writeRemoval(line);
@@ -170,7 +171,13 @@ function recordPending(kind, files) {
   };
   const items = files.map((file) => ({ path: file, size: stampOf(file)?.size, mtimeMs: stampOf(file)?.mtimeMs, reason: kind, outcome: 'pending' }));
   write({ type: 'removal', version: 1, kind, createdAt: localTime(new Date()), count: items.length, items });
-  return (updates) => write({ type: 'removal-outcome', updates });
+  const open = new Set(items.keys());
+  const settle = (updates) => {
+    for (const { index } of updates) open.delete(index);
+    const known = updates.filter((update) => update.outcome !== 'unknown');
+    if (known.length > 0) write({ type: 'removal-outcome', updates: known });
+  };
+  return { settle, close: () => settle([...open].map((index) => ({ index, outcome: 'failed', error: 'Not sent to the Recycle Bin' }))) };
 }
 
 // What tells one version of an item from another: the size, modification time and file ID of a file (ino: 0 means the file system gives no ID), or only the time of a folder or link.

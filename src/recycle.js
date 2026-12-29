@@ -591,6 +591,12 @@ function batchFailure(file, { status, reason }, { keep, hint = false } = {}) {
   }
 }
 
+// What the journal keeps about a file of a batch. reason is that of batchFailure.
+function batchOutcome({ status }, reason) {
+  if (status === 'unknown') return { outcome: 'unknown' };
+  return reason === undefined ? { outcome: 'removed' } : { outcome: 'failed', error: reason };
+}
+
 function bareDeviceInside(dir) {
   return entryInside(dir, (part) => BARE_DEVICE_NAME.test(part));
 }
@@ -879,14 +885,21 @@ function removalGroups(checked) {
 function recycleEach(checked, { permanentHint, onProgress }) {
   const groups = removalGroups(checked);
   const files = groups.filter((group) => group.length > 1).flat().map((item) => item.file);
-  const settle = journal.recordPending('rm', files);
+  const pending = journal.recordPending('rm', files);
   const indexOf = new Map(files.map((file, index) => [file, index]));
   const done = [];
   const removed = (target) => {
     done.push(`Move to the Recycle Bin: ${target}`);
     onProgress?.(done.at(-1));
   };
-  for (const group of groups) {
+  try {
+    for (const group of groups) sendGroup(group);
+  } finally {
+    pending.close();
+  }
+  return done;
+
+  function sendGroup(group) {
     const failures = [];
     try {
       if (group.length === 1) {
@@ -894,7 +907,7 @@ function recycleEach(checked, { permanentHint, onProgress }) {
         ensureItemExists(group[0].target);
         moveToRecycleBin(group[0].recycleAs, { permanentHint });
         removed(group[0].target);
-        continue;
+        return;
       }
       const sending = [];
       for (const item of group) {
@@ -912,17 +925,15 @@ function recycleEach(checked, { permanentHint, onProgress }) {
           const reason = batchFailure(item.file, outcomes[i], { hint: permanentHint });
           if (reason === undefined) removed(item.target);
           else failures.push(reason);
-          return { index: indexOf.get(item.file), ...(reason === undefined ? { outcome: 'removed' } : { outcome: 'failed', error: reason }) };
+          return { index: indexOf.get(item.file), ...batchOutcome(outcomes[i], reason) };
         });
-        // A file whose result is not known stays pending, so undo still looks for it.
-        settle(updates.filter((_, i) => outcomes[i].status !== 'unknown'));
+        pending.settle(updates);
       });
     } catch (err) {
       throw withHandled(err, done);
     }
     if (failures.length > 0) throw withHandled(new FcError(failures.join('\n')), done);
   }
-  return done;
 }
 
 module.exports = {
@@ -936,6 +947,7 @@ module.exports = {
   FILE_BATCH,
   UNKNOWN_RECYCLE_LIMIT,
   batchFailure,
+  batchOutcome,
   bareDeviceInside,
   busyInside,
   decodeReason,

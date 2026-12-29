@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { FcError, unzip, remove, recycleBinState, recycleTarget, recycleFiles, previewRefusal, permanentRefusal, batchFailure, FILE_BATCH, archiveEntries, freshPath, ensureRoomToExtract, MAX_TAR_DIR, TEMP_SERIAL_RESERVE } = require('./commands');
+const { FcError, unzip, remove, recycleBinState, recycleTarget, recycleFiles, previewRefusal, permanentRefusal, batchFailure, batchOutcome, FILE_BATCH, archiveEntries, freshPath, ensureRoomToExtract, MAX_TAR_DIR, TEMP_SERIAL_RESERVE } = require('./commands');
 const { grant, walk, readRange, fileSizeInside, fileStamp, rejectAmbiguousNames, stampVolumeReason } = require('./target');
 const { scanTarGzSync } = require('./tarGzScan');
 const { checkEntryNames } = require('./entryNames');
@@ -202,7 +202,7 @@ const notRemoved = (dryRun) => (dryRun ? 'Even if extracted, the original cannot
 
 // Sends the archives whose extraction was checked to the Recycle Bin, in batches (#475). queue is a list of { item, before }. Each archive is checked again right before its batch, and by PowerShell right before it goes.
 function sendArchives(access, queue, state, { removed, failed }) {
-  const settle = journal.recordPending('extracted archives', queue.map(({ item }) => item.archive));
+  const pending = journal.recordPending('extracted archives', queue.map(({ item }) => item.archive));
   for (let start = 0; start < queue.length; start += FILE_BATCH) {
     const batch = [];
     queue.slice(start, start + FILE_BATCH).forEach((entry, offset) => {
@@ -225,12 +225,12 @@ function sendArchives(access, queue, state, { removed, failed }) {
         const reason = batchFailure(send.path, outcomes[i]);
         if (reason === undefined) removed(entry.item);
         else failed(entry.item, `${notRemoved(false)} ${reason}`);
-        return { index, ...(reason === undefined ? { outcome: 'removed' } : { outcome: 'failed', error: reason }) };
+        return { index, ...batchOutcome(outcomes[i], reason) };
       });
-      // An archive whose result is not known stays pending, so undo still looks for it.
-      settle(updates.filter((_, i) => outcomes[i].status !== 'unknown'));
+      pending.settle(updates);
     });
   }
+  pending.close();
 }
 
 // The preview did not really extract, so it reports with "Even if extracted, ..." (#185 first review).
