@@ -109,7 +109,7 @@ function filterForm(query, folder) {
   if (!(folder.hiddenFolders > 0) && query.filter === '') return '';
   return html`<form method="get" action="${PICK_PATH}">
 <input type="hidden" name="dir" value="${folder.path}">${query.returnTo !== null ? html`<input type="hidden" name="return" value="${query.returnTo}"><input type="hidden" name="field" value="${query.field}">` : ''}${query.kept ? html`<input type="hidden" name="kept" value="${query.kept}">` : ''}
-<label>Show only folders whose name contains<br><input type="text" name="filter" value="${query.filter}" size="30" maxlength="${MAX_FILTER}" spellcheck="false"></label> <button type="submit">Filter</button>
+<p><label>Show only folders whose name contains<br><input type="text" name="filter" value="${query.filter}" size="30" maxlength="${MAX_FILTER}" spellcheck="false"></label> <button type="submit">Filter</button></p>
 </form>`;
 }
 
