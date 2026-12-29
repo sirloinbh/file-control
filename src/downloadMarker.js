@@ -8,7 +8,10 @@ const path = require('node:path');
 // .fdmdownload: Free Download Manager / .aria2: aria2 / .ytdl, .part-Frag<number>: yt-dlp / .td, .td.cfg, .xltd: Thunder / .!qB: qBittorrent / .!ut: uTorrent / .bc!: BitComet
 // Many tools use this name for the content being downloaded itself, but some also keep a file of their own name alongside. aria2 keeps x.mp4.aria2 beside the size-reserved x.mp4,
 // and Firefox keeps x.mp4.part beside the size-0 placeholder file x.mp4. Such an x.mp4 cannot be told by its time when it stays stalled for long, so it can only be told by this marker.
-const DOWNLOAD_MARKER = /^(.+?)\.(?:part(?:-frag\d+)?|crdownload|partial|download|opdownload|fdmdownload|aria2|ytdl|td(?:\.cfg)?|xltd|!qb|!ut|bc!)$/i;
+// BROWSER_TAILS are the ones that hold the partial content of a browser download; find-junk calls such a file junk once nobody touched it for a day (src/junk.js).
+// The others belong to tools that go on with a download after days or weeks (torrent clients, download managers), or are control files whose loss makes a half file look finished.
+const BROWSER_TAILS = ['part', 'crdownload', 'partial', 'download', 'opdownload'];
+const DOWNLOAD_MARKER = new RegExp(`^(.+?)\\.(?:${BROWSER_TAILS.join('|')}|part-frag\\d+|fdmdownload|aria2|ytdl|td(?:\\.cfg)?|xltd|!qb|!ut|bc!)$`, 'i');
 
 // It collects the marker files in a folder so they can be looked up by the name of the file being downloaded (lower case). Windows is case-insensitive about names.
 function downloadMarkers(dir) {
@@ -52,4 +55,4 @@ function markerReason(found, { keeper = false } = {}) {
   return `Kept because the download tool's marker file (${found.marker}) is next to ${keeper ? 'the file to keep' : 'the file'} and it may still be downloading. If you gave up the download, delete the marker file and run again.`;
 }
 
-module.exports = { DOWNLOAD_MARKER, downloadMarkers, markerFinder, markerReason };
+module.exports = { BROWSER_TAILS, DOWNLOAD_MARKER, downloadMarkers, markerFinder, markerReason };

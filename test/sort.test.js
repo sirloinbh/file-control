@@ -300,3 +300,19 @@ test('the sidecars of a video that stays are counted or listed (#470)', () => {
   assert.match(formatSort(result), /Skipped: b\.srt \(Left with its video b\.mp4\.\)/);
   assert.strictEqual(result.moved.length + result.skipped.length + result.stay, 5);
 });
+
+// ---- downloads of other tools (#469) ----
+
+test('a file with a download marker next to it, and the marker itself, stay in place (#469)', () => {
+  const dir = tempDir();
+  make(dir, ['x.mp4', 'x.mp4.aria2', 'y.mkv.!qB', 'z.mp4', 'z.srt', 'z.srt.part', 'done.mp4', 'sub/s.mp4.download/s.mp4']);
+  const before = listAll(dir).filter((name) => name !== 'done.mp4');
+  const result = sortBy(dir, { by: 'kind', recursive: true });
+  assert.deepStrictEqual(result.moved.map((move) => move.name), ['done.mp4']);
+  assert.deepStrictEqual(listAll(dir).filter((name) => !name.startsWith('Videos')), before);
+  const text = formatSort(result);
+  assert.match(text, /Skipped: x\.mp4 \(Left in place because the download tool's marker file \(x\.mp4\.aria2\) is next to it/);
+  for (const name of ['x.mp4.aria2', 'y.mkv.!qB', 'z.srt.part']) assert.ok(text.includes(`Skipped: ${name} (Left in place because it looks like an unfinished download.)`), name);
+  assert.match(text, /Skipped: z\.mp4 \(Left in place because its sidecar file z\.srt may still be downloading\.\)/);
+  assert.match(text, /s\.mp4 \(Left in place because it is inside the download tool's marker folder/);
+});

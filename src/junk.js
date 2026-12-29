@@ -15,6 +15,7 @@ const { grant, walk, fileStamp } = require('./target');
 const { parseAge } = require('./find');
 const { FOLDER_METADATA } = require('./flatten');
 const { LEFTOVER, SYSTEM_FOLDER, rejectRepository, guardFolders, guardOf } = require('./guards');
+const { BROWSER_TAILS } = require('./downloadMarker');
 const { REMOVAL_LOG } = require('./removalLog');
 const { planSafeRemovals, runConfirmedRemoval, mismatchHints, holdReason, checkOne, FILE_BATCH, MAX_RECYCLE_SIZE } = require('./removal');
 
@@ -23,7 +24,7 @@ const DEFAULT_OLDER = '30d';
 const CHUNK = 1024 * 1024;
 
 const extensions = (list) => new Set(list.split(' '));
-const UNFINISHED = extensions('.crdownload .part .partial .download .opdownload');
+const UNFINISHED = new Set(BROWSER_TAILS.map((tail) => `.${tail}`));
 const TEMP = extensions('.tmp .temp');
 const INSTALLERS = extensions('.exe .msi');
 // Empty files that programs need: marker and lock files, and every dotfile (.gitkeep, .nomedia, .npmrc, ...).
