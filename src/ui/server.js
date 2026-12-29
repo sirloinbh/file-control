@@ -62,7 +62,7 @@ function createHandler(routes = new Map(), { token = createToken(), launch = cre
   // Everything is therefore served under /<prefixSecret>/ and the cookie is limited to that path: a service on another port never gets the cookie
   // (its paths do not match) and cannot guess the prefix. The prefix is added to the server-made links and redirects in send().
   const prefix = `/${prefixSecret}`;
-  const prefixed = (body) => body.replace(/\b(href|action)="\//g, `$1="${prefix}/`).replace(/(<meta http-equiv="refresh" content="[^"]*; url=)\//g, `$1${prefix}/`);
+  const prefixed = (body) => body.replace(/\b(href|action|formaction)="\//g, `$1="${prefix}/`).replace(/(<meta http-equiv="refresh" content="[^"]*; url=)\//g, `$1${prefix}/`);
   const all = new Map([['/', () => ({ body: homePage(available) })], ...routes]);
   const available = new Set(all.keys());
   const send = (res, status, body, headers = {}) => {

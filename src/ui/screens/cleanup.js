@@ -11,7 +11,7 @@ const { html } = require('../html');
 const { page, table } = require('../layout');
 const { pathInput } = require('../pickPage');
 const { runButton, startJobResponse } = require('../jobPages');
-const { fieldValues } = require('../flowPages');
+const { fieldValues, openingValues, chooseHandler, defaultSubmit } = require('../flowPages');
 const { TARGET_FIELD: TARGET, checkedTarget } = require('../targetField');
 const { CLEANUP_VIEWS } = require('./cleanupViews');
 
@@ -38,7 +38,7 @@ const COMMANDS = [
   { command: 'remove-broken', title: 'Delete broken files', detail: 'Shows the files to delete first, then sends them to the Recycle Bin and writes a removal log.', fields: [TARGET] },
   { command: 'remove-duplicates', title: 'Delete duplicate videos', detail: 'Shows what is kept and what is deleted first, then sends the extra copies to the Recycle Bin and writes a removal log.', fields: [TARGET] },
   { command: 'remove-low-quality', title: 'Delete low-quality videos', detail: 'Shows the files to delete first, then sends them to the Recycle Bin and writes a removal log.', fields: [TARGET, MIN_HEIGHT, MIN_BITRATE] },
-];
+].map((entry) => ({ ...entry, path: `${AREA}/${entry.command}` }));
 
 // A whole number from the form, or nothing when blank. A bad value is refused here with the reason, before any job starts.
 function limitOption(values, field, option) {
@@ -66,7 +66,7 @@ function toArgv(command, fields) {
 
 const specs = COMMANDS.filter((entry) => !entry.find).map((entry) => ({
   command: entry.command,
-  path: `${AREA}/${entry.command}`,
+  path: entry.path,
   title: entry.title,
   fields: entry.fields,
   toArgv: toArgv(entry.command, entry.fields),
@@ -77,38 +77,42 @@ const specs = COMMANDS.filter((entry) => !entry.find).map((entry) => ({
 const views = { ...CLEANUP_VIEWS };
 
 function fieldRow(entry, field, value) {
-  if (field.kind === 'path') return pathInput({ name: field.name, label: field.label, value, returnTo: `${AREA}/${entry.command}` });
+  if (field.kind === 'path') return pathInput({ name: field.name, label: field.label, value, returnTo: entry.path, choose: `${entry.path}/choose` });
   return html`<p><label>${field.label}<br><input type="text" name="${field.name}" value="${value}" size="12" spellcheck="false"${field.option === undefined ? ' inputmode="numeric"' : ''}></label></p>`;
 }
 
-function findForm(jobs, entry, req, { available, tokenField }) {
-  const params = new URL(req.url, 'http://127.0.0.1').searchParams;
-  const values = fieldValues(entry, params);
-  return {
-    body: page({
-      title: entry.title,
-      available,
-      current: AREA,
-      body: html`<p>${entry.detail}</p>
-<form method="post" action="${AREA}/${entry.command}/start">
-${tokenField}${entry.fields.map((field) => fieldRow(entry, field, values[field.name]))}
+function findBody(jobs, entry, { available, tokenField }, { values, alerts }) {
+  return page({
+    title: entry.title,
+    available,
+    current: AREA,
+    alerts,
+    body: html`<p>${entry.detail}</p>
+<form method="post" action="${entry.path}/start">
+${tokenField}${defaultSubmit(jobs, entry)}${entry.fields.map((field) => fieldRow(entry, field, values[field.name]))}
 ${runButton(jobs, 'Find')}
 </form>`,
-    }),
-  };
+  });
 }
+
+const findForm = (jobs, entry, req, context) => ({ body: findBody(jobs, entry, context, openingValues(entry, req)) });
+
+// A refused request: the reason and the form with what was typed (#482). Nothing was started.
+const refuseFind = (jobs, entry) => (message, context, values) => ({ status: 400, body: findBody(jobs, entry, context, { values, alerts: [{ kind: 'error', message }] }) });
 
 function findStart(jobs, entry) {
   const build = toArgv(entry.command, entry.fields);
-  return (req, { available, form }) => {
+  const refuse = refuseFind(jobs, entry);
+  return (req, context) => {
+    const values = fieldValues(entry, context.form);
     let argv;
     try {
-      argv = build(fieldValues(entry, form));
+      argv = build(values);
     } catch (err) {
       if (!(err instanceof FcError)) throw err;
-      return { status: 400, body: page({ title: entry.title, available, alerts: [{ kind: 'error', message: err.message }], body: html`<p><a href="${AREA}/${entry.command}">Back to the form</a></p>` }) };
+      return refuse(err.message, context, values);
     }
-    return startJobResponse(jobs, argv, { available });
+    return startJobResponse(jobs, argv, { available: context.available });
   };
 }
 
@@ -129,8 +133,9 @@ ${table([{ label: 'Command', width: '25%' }, { label: 'Screen', width: '25%' }, 
 function routes(jobs) {
   const map = new Map([[AREA, (req, { available }) => landing(available)]]);
   for (const entry of COMMANDS.filter((item) => item.find)) {
-    map.set(`${AREA}/${entry.command}`, (req, context) => findForm(jobs, entry, req, context));
-    map.set(`${AREA}/${entry.command}/start`, { POST: findStart(jobs, entry) });
+    map.set(entry.path, (req, context) => findForm(jobs, entry, req, context));
+    map.set(`${entry.path}/start`, { POST: findStart(jobs, entry) });
+    map.set(`${entry.path}/choose`, { POST: chooseHandler(entry, refuseFind(jobs, entry)) });
   }
   return map;
 }

@@ -1,15 +1,17 @@
 'use strict';
 
-// The folder picker screen (#254). GET /pick?dir=<folder>&return=<screen to return to>&field=<input field to fill>
+// The folder picker screen (#254). GET /pick?dir=<folder>&return=<screen to return to>&field=<input field to fill>&kept=<id of the values typed in the form>
 // - If there is no dir, it shows the drives and the frequently used places (Downloads, Desktop, Documents).
 // - If there is a dir, it shows that folder's subfolders as links and puts go-up and "Choose this folder".
 // - On picking, it returns to the return screen and attaches field=<picked path> to the address. The screen fills that value into the input field.
+// - kept goes along to the return address, so the form gets its other values back (#482, keptForms.js).
 // - Protected folders (C:\Windows, Program Files, the user folder itself, AppData, .ssh, and so on) can be looked into but cannot be picked, and the reason is shown (CLAUDE.md rule 4).
 // It is a screen that does not change files, so it answers with GET and does not use a token.
 
 const { FcError, formatSize } = require('../commands');
 const { html } = require('./html');
 const { page, table, badge, summaryCards } = require('./layout');
+const { KEPT_ID } = require('./keptForms');
 const { listDrives, commonPlaces, browseFolder } = require('./folders');
 
 const PICK_PATH = '/pick';
@@ -20,27 +22,32 @@ const RETURN_PATH = /^\/(?!\/)[A-Za-z0-9/_-]*$/;
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/;
 
 // The address of the picker screen. If there is no dir, it is the first (drives) screen.
-function pickUrl({ dir, returnTo, field, filter }) {
+function pickUrl({ dir, returnTo, field, filter, kept }) {
   const params = new URLSearchParams();
   if (dir) params.set('dir', dir);
   if (returnTo) params.set('return', returnTo);
   if (field) params.set('field', field);
   if (filter) params.set('filter', filter);
+  if (kept) params.set('kept', kept);
   const query = params.toString();
   return query ? `${PICK_PATH}?${query}` : PICK_PATH;
 }
 
 // The address to return to after picking. It attaches field=<path> to the return screen.
-function chosenUrl({ returnTo, field, dir }) {
-  return `${returnTo}?${new URLSearchParams({ [field]: dir })}`;
+function chosenUrl({ returnTo, field, dir, kept }) {
+  return `${returnTo}?${new URLSearchParams({ ...(kept ? { kept } : {}), [field]: dir })}`;
 }
 
-// The path input field put into the forms of other screens and the "Choose folder" link. If value exists, picking starts from that folder.
-function pathInput({ name = 'target', label = 'Target folder', value = '', returnTo }) {
+// The path input field put into the forms of other screens, with "Choose folder". If value exists, picking starts from that folder.
+// - With choose (a POST address of the same form), it is a submit button, so everything typed is sent along and kept (#482).
+// - Without it (a form with only this field), it is a plain link.
+function pathInput({ name = 'target', label = 'Target folder', value = '', returnTo, choose }) {
   if (!FIELD_NAME.test(name)) throw new Error(`Not an input field name: ${name}`);
   if (!RETURN_PATH.test(returnTo)) throw new Error(`Not a return page address: ${returnTo}`);
-  const link = pickUrl({ dir: value || undefined, returnTo, field: name });
-  return html`<p><label>${label}<br><input type="text" name="${name}" value="${value}" size="60" spellcheck="false"></label> <a href="${link}">Choose folder</a></p>`;
+  const button = choose === undefined
+    ? html`<a href="${pickUrl({ dir: value || undefined, returnTo, field: name })}">Choose folder</a>`
+    : html`<button type="submit" formaction="${choose}" name="choose" value="${name}">Choose folder</button>`;
+  return html`<p><label>${label}<br><input type="text" name="${name}" value="${value}" size="60" spellcheck="false"></label> ${button}</p>`;
 }
 
 // The longest name filter that is accepted (#356).
@@ -53,7 +60,8 @@ function readPickQuery(url) {
   const field = params.get('field');
   const valid = returnTo !== null && field !== null && RETURN_PATH.test(returnTo) && FIELD_NAME.test(field);
   const filter = (params.get('filter') ?? '').trim().slice(0, MAX_FILTER);
-  return { dir: params.get('dir') || null, returnTo: valid ? returnTo : null, field: valid ? field : null, filter };
+  const kept = params.get('kept');
+  return { dir: params.get('dir') || null, returnTo: valid ? returnTo : null, field: valid ? field : null, filter, ...(valid && kept !== null && KEPT_ID.test(kept) ? { kept } : {}) };
 }
 
 // First screen: the frequently used places and the drives.
@@ -94,11 +102,11 @@ ${filterForm(query, folder)}`;
 }
 
 // The name filter (#356): shown when the folder has more subfolders than are listed, and while a filter is active so it can be changed or cleared.
-// It is a plain GET form that keeps dir, return and field.
+// It is a plain GET form that keeps dir, return, field and kept.
 function filterForm(query, folder) {
   if (!(folder.hiddenFolders > 0) && query.filter === '') return '';
   return html`<form method="get" action="${PICK_PATH}">
-<input type="hidden" name="dir" value="${folder.path}">${query.returnTo !== null ? html`<input type="hidden" name="return" value="${query.returnTo}"><input type="hidden" name="field" value="${query.field}">` : ''}
+<input type="hidden" name="dir" value="${folder.path}">${query.returnTo !== null ? html`<input type="hidden" name="return" value="${query.returnTo}"><input type="hidden" name="field" value="${query.field}">` : ''}${query.kept ? html`<input type="hidden" name="kept" value="${query.kept}">` : ''}
 <label>Show only folders whose name contains<br><input type="text" name="filter" value="${query.filter}" size="30" maxlength="${MAX_FILTER}" spellcheck="false"></label> <button type="submit">Filter</button>
 </form>`;
 }
