@@ -1664,3 +1664,31 @@ test('cp copies nothing when one source cannot be copied, and resolves d/. like 
   fc.copy([`${p('tree')}${path.sep}.`], p('into'));
   assert.strictEqual(fc.readFile(p('into', 'tree', 'f.txt')), 'f');
 });
+
+test('no command writes to a name with a colon, in the preview too (#462)', { skip: !isWindows }, () => {
+  const dir = tempDir();
+  const p = (...parts) => path.join(dir, ...parts);
+  fc.writeFile(p('r.pdf'), 'content');
+  fc.writeFile(p('kept.txt'), 'kept');
+  fc.zip(p('a.zip'), [p('r.pdf')]);
+  const before = fs.readdirSync(dir).sort();
+  const refused = /Alternate data streams are not supported.*colon/;
+  for (const dryRun of [true, false]) {
+    for (const force of [false, true]) {
+      assert.throws(() => fc.copy([p('r.pdf')], p('Report: final.pdf'), { dryRun, force }), refused);
+      assert.throws(() => fc.copy([p('r.pdf')], p('kept.txt:st'), { dryRun, force }), refused);
+      assert.throws(() => fc.writeFile(p('Report: final.txt'), 'x', { dryRun, force }), refused);
+      assert.throws(() => fc.rename(p('r.pdf'), 'Report: final.pdf', { dryRun, force }), refused);
+      assert.throws(() => fc.unzip(p('a.zip'), p('out: 1'), { dryRun, force }), refused);
+    }
+    assert.throws(() => fc.writeFile(p('kept.txt:st'), 'x', { dryRun, append: true }), refused);
+    // A colon in a parent folder counts too.
+    assert.throws(() => fc.writeFile(p('a:b', 'x.txt'), 'x', { dryRun }), refused);
+    assert.throws(() => fc.makeDir(p('a: b', 'c'), { dryRun }), refused);
+  }
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), before);
+  assert.throws(() => fs.readFileSync(`${p('kept.txt')}:st`), { code: 'ENOENT' });
+  // The colon of a drive, also after the \\\\?\\ prefix, is not a stream.
+  fc.writeFile(`\\\\?\\${p('long.txt')}`, 'x');
+  assert.strictEqual(fc.readFile(p('long.txt')), 'x');
+});
