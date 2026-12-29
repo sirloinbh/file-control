@@ -331,7 +331,7 @@ function confirmedRemoval(plan, result, label, logItems, hooks) {
   const failedEntry = hooks.failedEntry ?? ((item, reason) => ({ path: item.path, reason }));
   const indexOf = new Map(plan.removals.map((item, index) => [item, index]));
   // The outcome of each item goes into the record after every batch, so the record says what happened and not only what was planned (#309).
-  let updates = new Map();
+  const updates = new Map();
   const flush = () => {
     if (updates.size === 0) return;
     try {
@@ -339,7 +339,7 @@ function confirmedRemoval(plan, result, label, logItems, hooks) {
     } catch (err) {
       result.logWarning ??= err.message;
     }
-    updates = new Map();
+    updates.clear();
   };
   try {
     recycleInBatches(plan.removals, log, (item) => prepare(access, item), {
@@ -360,7 +360,7 @@ function confirmedRemoval(plan, result, label, logItems, hooks) {
     flush();
   }
   try {
-    removeSidecars(plan, result, log, access, hooks, updates);
+    removeSidecars(plan, result, log, access, hooks, updates, flush);
   } finally {
     flush();
   }
@@ -368,7 +368,7 @@ function confirmedRemoval(plan, result, label, logItems, hooks) {
 }
 
 // The sidecars go after the videos, and only those whose video really went to the Recycle Bin. The record has them after the videos, so an index here is the number of videos plus the place in plan.sidecars.
-function removeSidecars(plan, result, log, access, hooks, updates) {
+function removeSidecars(plan, result, log, access, hooks, updates, flush) {
   const sidecars = plan.sidecars ?? [];
   if (sidecars.length === 0) return;
   const offset = plan.removals.length;
@@ -396,6 +396,8 @@ function removeSidecars(plan, result, log, access, hooks, updates) {
       updates.set(offset + sidecars.indexOf(item), { outcome: 'failed', error: reason });
       hooks.onFailed?.(item, reason, step);
     },
+    // Inside the hold of the batch, because a stop from the UI ends the process right after it (#464).
+    batchEnd: flush,
   });
 }
 

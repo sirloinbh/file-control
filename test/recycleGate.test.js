@@ -32,17 +32,26 @@ test.mock.method(childProcess, 'execFileSync', (file, args, options) => {
 const { createGate, hold, useGate } = require('../src/recycleGate');
 const { remove, recycleFiles } = require('../src/commands');
 const { execute } = require('../src/execute');
+const { runConfirmedRemoval } = require('../src/removal');
+const { fileStamp } = require('../src/stamp');
 const isWindows = process.platform === 'win32';
 
 test.mock.method(os, 'homedir', () => path.join(path.parse(os.tmpdir()).root, 'fc-no-such-home'));
 
 class Ended extends Error {}
 
+const linesIn = (journals) => fs.readdirSync(journals).flatMap((name) => fs.readFileSync(path.join(journals, name), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)));
+const outcomes = (journals) => linesIn(journals).filter((line) => line.type === 'removal-outcome').flatMap((line) => line.updates);
+
 function setup(t) {
   const gate = createGate();
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc464-')));
   useGate(gate.dir, { exit: () => { throw new Ended(); } });
+  const before = process.env.FCTL_JOURNAL_DIR;
+  process.env.FCTL_JOURNAL_DIR = path.join(dir, 'journals');
   t.after(() => {
+    if (before === undefined) delete process.env.FCTL_JOURNAL_DIR;
+    else process.env.FCTL_JOURNAL_DIR = before;
     useGate(null);
     during = () => {};
     gate.remove();
@@ -94,12 +103,25 @@ test('rm and a batch hold the gate while PowerShell runs', { skip: !isWindows },
   assert.ok(!busy());
 });
 
+test('a stop during the sidecar batch of a removal still writes the outcomes', { skip: !isWindows }, (t) => {
+  const { gate, dir } = setup(t);
+  const files = ['a.mp4', 'a.srt'].map((name) => path.join(dir, name));
+  for (const file of files) fs.writeFileSync(file, 'x');
+  const item = (file, more) => ({ path: file, reason: 'test', stamp: fileStamp(fs.lstatSync(file, { bigint: true })), ...more });
+  const plan = { target: dir, interactive: true, removals: [item(files[0])], sidecars: [item(files[1], { of: files[0] })], recent: [] };
+  let calls = 0;
+  during = () => { if (++calls === 2) gate.requestStop(); };
+  const atEnd = [];
+  // What the record says at the moment the process would end: a real exit runs no finally block after it.
+  useGate(gate.dir, { exit: () => { atEnd.push(...outcomes(process.env.FCTL_JOURNAL_DIR)); throw new Ended(); } });
+  assert.throws(() => runConfirmedRemoval(plan, { removed: [], failed: [] }, 'test', [{ path: files[0], reason: 'test' }]), Ended);
+  assert.strictEqual(calls, 2);
+  assert.deepStrictEqual(atEnd.map(({ index, outcome }) => [index, outcome]), [[0, 'removed'], [1, 'removed']]);
+});
+
 test('a stop during the first batch of a removal leaves the later batches alone and the record complete', { skip: !isWindows }, (t) => {
   const { gate, dir } = setup(t);
   const journals = path.join(dir, 'journals');
-  const before = process.env.FCTL_JOURNAL_DIR;
-  process.env.FCTL_JOURNAL_DIR = journals;
-  t.after(() => { if (before === undefined) delete process.env.FCTL_JOURNAL_DIR; else process.env.FCTL_JOURNAL_DIR = before; });
   const target = path.join(dir, 'target');
   fs.mkdirSync(target);
   // Files changed in the last 5 minutes are never removed, so the clock is moved forward.
@@ -116,7 +138,6 @@ test('a stop during the first batch of a removal leaves the later batches alone 
   during = () => gate.requestStop();
   assert.throws(() => execute(['remove-junk', target, `--yes=${code}`]), Ended);
   assert.strictEqual(fs.readdirSync(target).filter((name) => name.endsWith('.dat')).length, 1);
-  const lines = fs.readdirSync(journals).flatMap((name) => fs.readFileSync(path.join(journals, name), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)));
-  assert.strictEqual(lines.filter((line) => line.type === 'step' && line.op === 'recycle').length, 100);
-  assert.strictEqual(lines.filter((line) => line.type === 'removal-outcome').flatMap((line) => line.updates).length, 100);
+  assert.strictEqual(linesIn(journals).filter((line) => line.type === 'step' && line.op === 'recycle').length, 100);
+  assert.strictEqual(outcomes(journals).length, 100);
 });
