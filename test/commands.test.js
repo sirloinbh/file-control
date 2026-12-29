@@ -297,6 +297,31 @@ test('mv --force는 다른 드라이브 복사 뒤 원본 정리가 실패하면
   assert.strictEqual(fc.readFile(p(aside)), 'old');
 });
 
+test('mv --force never puts the previous destination back over what a failed copy left (#463)', (t) => {
+  const dir = tempDir();
+  const p = (...parts) => path.join(dir, ...parts);
+  fc.writeFile(p('src.txt'), 'new');
+  fc.writeFile(p('target.txt'), 'old');
+  const rename = fs.renameSync;
+  const rm = fs.rmSync;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (from === p('src.txt')) throw Object.assign(new Error('cross'), { code: 'EXDEV' });
+    return rename(from, to);
+  });
+  t.mock.method(fs, 'cpSync', (from, to) => {
+    fs.writeFileSync(to, 'partial');
+    throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+  });
+  t.mock.method(fs, 'rmSync', (target, options) => {
+    if (target === p('target.txt')) throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+    return rm(target, options);
+  });
+  assert.throws(() => fc.move([p('src.txt')], p('target.txt'), { force: true }), /Could not move: .*src\.txt.*previous destination was not put back/);
+  assert.strictEqual(fc.readFile(p('src.txt')), 'new');
+  const aside = fs.readdirSync(dir).find((name) => name.includes('.fctl-old-'));
+  assert.strictEqual(fc.readFile(p(aside)), 'old');
+});
+
 test('mv --force는 성공하면 치워 둔 대상을 남기지 않는다', () => {
   const dir = tempDir();
   const p = (...parts) => path.join(dir, ...parts);

@@ -253,6 +253,8 @@ function moveReplacing(src, target, { permanent = false } = {}) {
   } catch (err) {
     // The copy finished and only the cleanup of the source failed, so it does not roll back.
     if (err instanceof SourceLeftError) throw new SourceLeftError(`${err.message} The previous destination is at ${aside}.`);
+    // A failed copy that could not be cleaned up is still in the way. The previous destination is never put back over anything.
+    if (lexists(target)) throw new FcError(`Could not move: ${src} (${err.code ?? err.message}). Something is still at ${target}, so the previous destination was not put back. It is at ${aside}.`);
     try {
       journal.rename(aside, target);
     } catch (restoreErr) {
