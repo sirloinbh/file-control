@@ -12,8 +12,9 @@ const { dangerConfirmations, dangerOptionsOf, recyclesReplaced, resultSection, i
 
 const STATUS_PATH = '/job';
 const RESULT_PATH = '/job/result';
-// The interval (in seconds) at which the status page reopens.
-const REFRESH_SECONDS = 1;
+// The interval (in seconds) at which the status page reopens. Each reload restarts the keyboard focus and the reading of a screen reader, so it is not short,
+// and it can be paused (?auto=off, #484).
+const REFRESH_SECONDS = 5;
 // The number of recent progress lines shown on the status page. The result page shows all the collected lines.
 const RECENT_LINES = 200;
 const STOP_PATH = '/job/stop';
@@ -30,6 +31,7 @@ function recycles(job) {
 }
 
 const statusUrl = (job) => `${STATUS_PATH}?id=${encodeURIComponent(job.id)}`;
+const pausedUrl = (job) => `${statusUrl(job)}&auto=off`;
 const resultUrl = (job) => `${RESULT_PATH}?id=${encodeURIComponent(job.id)}`;
 
 function commandLine(job) {
@@ -73,7 +75,8 @@ function notFound(available) {
 }
 
 // The status page of a running job. It shows the progress lines and the elapsed time and reopens every REFRESH_SECONDS.
-function statusPage(jobs, job, { available, tokenField = '' } = {}) {
+// With paused, it does not reopen by itself and has a Refresh link instead.
+function statusPage(jobs, job, { available, tokenField = '', paused = false } = {}) {
   const recent = job.lines.slice(-RECENT_LINES);
   const skipped = job.droppedLines + job.lines.length - recent.length;
   const reported = job.lines.length > 0 || job.droppedLines > 0;
@@ -81,15 +84,17 @@ function statusPage(jobs, job, { available, tokenField = '' } = {}) {
   return page({
     title: 'Job running',
     available,
-    refresh: { seconds: REFRESH_SECONDS },
+    refresh: paused ? null : { seconds: REFRESH_SECONDS },
+    // Stopping is a safety control, so it is the first control of the content (#484).
+    first: job.finishingRecycle ? forceStopLink(job) : stopForm(job, tokenField),
     alerts: [
-      { kind: 'info', message: `Running. Elapsed time ${formatElapsed(jobs.elapsed(job))}. This page refreshes every ${REFRESH_SECONDS} seconds.` },
+      { kind: 'info', message: `Running. Elapsed time ${formatElapsed(jobs.elapsed(job))}. ${paused ? 'Automatic refresh is paused, so this page does not change by itself.' : `This page refreshes every ${REFRESH_SECONDS} seconds.`}` },
       ...(job.finishingRecycle ? [{ kind: 'warning', message: 'Stop requested: finishing the current Recycle Bin move. The job ends right after it. Do not close the fctl window or end PowerShell now: files can be lost.' }]
-        : job.stopRequested ? [{ kind: 'warning', message: 'Still stopping. The job process has not ended yet. This page keeps refreshing.' }] : []),
-      ...(idle >= STALL_MS && !job.finishingRecycle ? [{ kind: 'warning', message: `No progress for ${formatElapsed(idle)}. It may be working on a large item, or be stuck. You can stop it below.` }] : []),
+        : job.stopRequested ? [{ kind: 'warning', message: 'Still stopping. The job process has not ended yet.' }] : []),
+      ...(idle >= STALL_MS && !job.finishingRecycle ? [{ kind: 'warning', message: `No progress for ${formatElapsed(idle)}. It may be working on a large item, or be stuck. You can stop it with the button above.` }] : []),
     ],
     body: html`${commandLine(job)}
-${job.finishingRecycle ? forceStopLink(job) : stopForm(job, tokenField)}
+${paused ? html`<p><a href="${pausedUrl(job)}">Refresh</a> <a href="${statusUrl(job)}">Resume automatic refresh</a></p>` : html`<p><a href="${pausedUrl(job)}">Pause automatic refresh</a></p>`}
 <h2>Progress</h2>
 ${linesBlock(recent, skipped)}`,
   });
@@ -106,7 +111,7 @@ ${tokenField}<input type="hidden" name="id" value="${job.id}">
 </form>`;
 }
 
-// The status page reopens every second, which would clear a checkbox, so the forced stop has a page of its own.
+// The status page reopens by itself, which would clear a checkbox, so the forced stop has a page of its own.
 const forceStopLink = (job) => html`<p><a href="${STOP_PATH}?id=${encodeURIComponent(job.id)}">End it now anyway (files can be lost)</a></p>`;
 
 function forceStopPage(job, { available, tokenField = '' }) {
@@ -274,7 +279,8 @@ function jobRoutes(jobs, { views = {}, specs = [] } = {}) {
       if (!job) return notFound(available);
       // If finished, it redirects to the result page. Opening it again shows the same result.
       if (job.status !== 'running') return { status: 303, headers: { Location: resultUrl(job) }, body: '' };
-      return { body: statusPage(jobs, job, { available, tokenField }) };
+      const paused = new URL(req.url, 'http://127.0.0.1').searchParams.get('auto') === 'off';
+      return { body: statusPage(jobs, job, { available, tokenField, paused }) };
     }],
     [STOP_PATH, {
       GET: (req, { available, tokenField }) => {

@@ -8,6 +8,7 @@ const path = require('node:path');
 const { startUi } = require('./uiClient');
 const { createJobs } = require('../src/ui/jobs');
 const { jobRoutes, startJobResponse, runButton, resultPage, statusPage } = require('../src/ui/jobPages');
+const { escapeHtml } = require('../src/ui/html');
 const { page } = require('../src/ui/layout');
 const { html } = require('../src/ui/html');
 
@@ -65,7 +66,18 @@ test('작업 시작 → 상태 페이지(진행·경과·새로 고침) → 동�
   const status = await get(location);
   assert.strictEqual(status.status, 200);
   const statusHtml = await status.text();
-  assert.match(statusHtml, /<meta http-equiv="refresh" content="1">/);
+  assert.match(statusHtml, /<meta http-equiv="refresh" content="5">/);
+  // Stop job is the first control of the content, and the automatic refresh can be paused (#484).
+  const pausedAt = `${location}&auto=off`;
+  const pausedHtml = await (await get(pausedAt)).text();
+  for (const body of [statusHtml, pausedHtml]) {
+    const main = body.slice(body.indexOf('<main'));
+    assert.match(main.match(/<(?:a|button|select|textarea|input type="(?!hidden))[^>]*>[^<]*/)[0], /^<button type="submit">Stop job$/);
+  }
+  assert.ok(statusHtml.includes(`<a href="${escapeHtml(pausedAt)}">Pause automatic refresh</a>`));
+  assert.doesNotMatch(pausedHtml, /http-equiv/);
+  assert.match(pausedHtml, /Automatic refresh is paused/);
+  assert.ok(pausedHtml.includes(`<a href="${escapeHtml(pausedAt)}">Refresh</a>`) && pausedHtml.includes(`<a href="${location}">Resume automatic refresh</a>`));
   assert.match(statusHtml, /Running\. Elapsed time \d+s/);
   assert.ok(statusHtml.includes(`fctl wait ${flag.replace(/\\/g, '\\')}`));
 
@@ -87,6 +99,7 @@ test('작업 시작 → 상태 페이지(진행·경과·새로 고침) → 동�
   const done = await get(location);
   assert.strictEqual(done.status, 303);
   assert.strictEqual(done.headers.get('location'), `/job/result?id=${job.id}`);
+  assert.strictEqual((await get(pausedAt)).headers.get('location'), `/job/result?id=${job.id}`, 'Refresh on the paused page leads to the result too');
   const result = await get(done.headers.get('location'));
   assert.strictEqual(result.status, 200);
   const resultHtml = await result.text();

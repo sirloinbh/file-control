@@ -102,6 +102,8 @@ test('page는 제목·알림을 이스케이프하고, 어두운 화면 CSS와 �
   assert.ok(out.includes('input, textarea, select { max-width: 100%; box-sizing: border-box; }'));
   assert.ok(out.includes('<a href="/files" aria-current="page">Basic file tasks</a>'));
   for (const category of CATEGORIES.filter((c) => c.path !== '/files')) assert.ok(out.includes(`<span title="Coming soon">${category.label}</span>`), category.label);
+  // The first link skips the menu (#484).
+  assert.ok(out.match(/<body>\s*(<a [^>]*>[^<]*<\/a>)/)[1] === '<a class="skip" href="#main">Skip to the content</a>' && out.includes('<main id="main" tabindex="-1">'));
   // No client JS is used (#250).
   assert.ok(!/<script/i.test(out));
 });

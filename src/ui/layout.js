@@ -72,6 +72,8 @@ tr:last-child td { border-bottom: 0; }
 .menu .detail { color: var(--muted); font-size: 0.9rem; margin: 4px 0 0; }
 .muted { color: var(--muted); }
 .default-submit { position: absolute; left: -9999px; }
+.skip { position: absolute; left: -9999px; }
+.skip:focus { left: 8px; top: 8px; padding: 6px 12px; background: var(--accent); color: var(--accent-text); border-radius: 6px; z-index: 1; }
 code { font-family: Consolas, "Cascadia Mono", monospace; }
 pre.report { font-family: Consolas, "Cascadia Mono", monospace; font-size: 0.9rem; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 12px 0; }
 `;
@@ -114,8 +116,9 @@ function table(columns, rows, { empty = 'No items.' } = {}) {
 }
 
 // The whole document. current is the category path of the current screen, and available is the list of paths the server has (a category not there is "Coming soon").
+// first is what comes right after the heading, before the alerts: the Stop button of a running job (#484).
 // If refresh: { seconds, url? } is given, <meta http-equiv=refresh> reopens url (or the same address if none) after that time (#253 progress display).
-function page({ title, current = null, alerts = [], body = '', available = new Set(), refresh = null }) {
+function page({ title, current = null, alerts = [], body = '', available = new Set(), refresh = null, first = '' }) {
   const nav = CATEGORIES.map((category) => {
     if (!available.has(category.path)) return html`<li><span title="Coming soon">${category.label}</span></li>`;
     return category.path === current
@@ -131,9 +134,11 @@ ${refresh ? html`<meta http-equiv="refresh" content="${Math.max(0, Math.floor(re
 <style>${raw(CSS)}</style>
 </head>
 <body>
+<a class="skip" href="#main">Skip to the content</a>
 <header><div class="bar"><a class="brand" href="/">fctl</a><nav aria-label="Command categories"><ul>${nav}</ul></nav></div></header>
-<main>
+<main id="main" tabindex="-1">
 <h1>${title}</h1>
+${first}
 ${alerts.map(({ kind, message }) => alertBox(kind, message))}
 ${body}
 </main>
