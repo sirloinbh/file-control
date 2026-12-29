@@ -10,7 +10,7 @@
 //   (ops written by undo itself: restore { path } for an item put back from the Recycle Bin)
 //   {"type":"end","status":"ok"|"failed","error?","steps","endedAt"}         the last line (missing if the process was killed)
 // ops: move { from, to }, copy { from, to }, create-dir { path }, write { path, append }, create { path, source? } (made by extraction or compression),
-//      recycle { path }, delete { path } (permanent).
+//      recycle { path, stamp } (the stamp is what the item was right before it went, see stampOf), delete { path } (permanent).
 // A move to another drive is two steps: copy { from, to, moved: true } and then delete { path: from }. Undo reverses the two as one move (#455).
 // partial: true on that delete means the source was only partly deleted, so `to` is the only complete copy (#463).
 // A move with replaced:true overwrote an existing item (the old content is gone). create/write/copy with existed:true changed something that was already there,
@@ -155,6 +155,18 @@ function writeRemoval(line) {
   return run.file;
 }
 
+// What tells one version of an item from another: the size, modification time and file ID of a file (ino: 0 means the file system gives no ID), or only the time of a folder or link.
+// undefined if it cannot be read.
+function stampOf(p) {
+  try {
+    const stat = fs.lstatSync(p, { bigint: true });
+    const mtimeMs = Math.floor(Number(stat.mtimeNs / 1000000n));
+    return stat.isFile() ? { size: Number(stat.size), mtimeMs, ...(stat.ino === 0n ? {} : { ino: String(stat.ino) }) } : { mtimeMs };
+  } catch {
+    return undefined;
+  }
+}
+
 // Records one change that already happened. Paths are written as absolute paths.
 function record(op, fields = {}) {
   const run = active;
@@ -164,13 +176,9 @@ function record(op, fields = {}) {
   // The size and modification time of a file the step left behind, so `undo` can tell whether it was changed after the run (#397).
   const left = fields.to ?? fields.path;
   if (typeof left === 'string' && STAMPED.has(op)) {
-    try {
-      const stat = fs.lstatSync(left, { bigint: true });
-      // ino is the file ID, so a different file saved under the same name is not taken for this one (0 means the file system gives no ID).
-      if (stat.isFile()) step.stamp = { size: Number(stat.size), mtimeMs: Math.floor(Number(stat.mtimeNs / 1000000n)), ...(stat.ino === 0n ? {} : { ino: String(stat.ino) }) };
-    } catch {
-      // No stamp: undo then has nothing to compare and treats the item as unchanged only for folders.
-    }
+    // Only a file gets one. Without a stamp undo has nothing to compare and treats the item as unchanged only for folders.
+    const stamp = stampOf(left);
+    if (stamp?.size !== undefined) step.stamp = stamp;
   }
   run.steps += 1;
   append(run, step);
@@ -239,4 +247,4 @@ function listJournals(dir = journalDir()) {
   return names.filter((name) => JOURNAL_FILE.test(name)).sort().reverse().map((name) => path.join(dir, name));
 }
 
-module.exports = { begin, finish, current, untrustedReason, isLocalPath, record, writeRemoval, quiet, rename, readJournal, markUndone, listJournals, journalDir, JOURNAL_FILE, JOURNAL_VERSION, JOURNAL_FOLDER };
+module.exports = { begin, finish, current, untrustedReason, isLocalPath, stampOf, record, writeRemoval, quiet, rename, readJournal, markUndone, listJournals, journalDir, JOURNAL_FILE, JOURNAL_VERSION, JOURNAL_FOLDER };

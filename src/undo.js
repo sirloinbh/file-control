@@ -5,6 +5,7 @@
 // The rules that keep it from losing a file:
 // - A step is reversed only when the item is still as the journal left it (a file keeps its size and modification time). Otherwise the step is reported as a mismatch and not touched.
 // - Nothing is overwritten: a move goes back only if the old name is free, and a restore from the Recycle Bin only if the original path is free.
+// - A restore from the Recycle Bin takes only the version that the step sent there (same size and modification time), not another one deleted from the same path (#467).
 // - A file that a step created is sent to the Recycle Bin, not deleted. A folder is removed only when it is empty.
 // - A move to another drive (a copy step and the delete of its source) goes back as one move: the item is copied back first and only then removed from the other drive (#455).
 //   A copy whose original is gone is never removed, because it may be the only one left.
@@ -247,8 +248,12 @@ function reverse(step, view, crossMove = false) {
       if (view.exists(step.path)) return mismatch(`${step.path} exists again, so nothing was restored from the Recycle Bin (undo never overwrites)`);
       if (!view.parentExists(step.path)) return mismatch(`The folder ${path.dirname(step.path)} no longer exists, so ${step.path} was not restored`);
       if (view.dryRun) return done(`Restore from the Recycle Bin: ${step.path}`);
-      const { status } = restoreFromRecycleBin(step.path);
-      if (status === 'ok') return done(`Restore from the Recycle Bin: ${step.path}`);
+      const { status } = restoreFromRecycleBin(step.path, { stamp: step.stamp, time: Date.parse(step.time) });
+      const note = step.stamp === undefined ? ' (the journal has no size and time for it, so this is the version deleted last from that path; check that it is the right one)' : '';
+      if (status === 'ok') return done(`Restore from the Recycle Bin: ${step.path}${note}`);
+      if (status === 'other') return mismatch(`${step.path}: the Recycle Bin only has other versions deleted from that path, so nothing was restored`);
+      if (status === 'ambiguous') return mismatch(`${step.path}: the Recycle Bin has several versions that fit this step equally well, so nothing was restored; restore the right one by hand`);
+      if (status === 'failed') return mismatch(`${step.path} is in the Recycle Bin, but Windows did not restore it; restore it by hand`);
       return mismatch(`${step.path} is not in the Recycle Bin any more (emptied or restored by hand), so it could not be restored`);
     }
     case 'restore':

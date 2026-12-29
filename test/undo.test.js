@@ -10,7 +10,8 @@ const { volumeStateAnswer } = require('./volumeState');
 const { fakeRecycleFiles } = require('./fakeRecycleFiles');
 
 // A fake Recycle Bin, installed before commands.js is imported. It remembers what was sent (a folder with its empty subfolders, or a file with its content)
-// so that the fake restore can put it back, the way the real Recycle Bin would.
+// so that the fake restore can put it back, the way the real Recycle Bin would. It keeps only the last version of a path, and compares it with the stamp like RESTORE_SCRIPT;
+// the script itself runs with real PowerShell in test/restore.test.js.
 const bin = new Map();
 const realExecFileSync = childProcess.execFileSync;
 function folders(dir) {
@@ -23,6 +24,7 @@ test.mock.method(childProcess, 'execFileSync', (file, args, options) => {
   if (env.FC_RESTORE !== undefined) {
     const kept = bin.get(env.FC_RESTORE);
     if (!kept) return 'notfound\r\n';
+    if (env.FC_RESTORE_MTIME && (env.FC_RESTORE_MTIME !== String(kept.stamp.mtimeMs) || env.FC_RESTORE_SIZE !== String(kept.stamp.size ?? ''))) return 'other\r\n';
     if (kept.folders) {
       fs.mkdirSync(env.FC_RESTORE);
       for (const sub of kept.folders) fs.mkdirSync(sub, { recursive: true });
@@ -31,12 +33,12 @@ test.mock.method(childProcess, 'execFileSync', (file, args, options) => {
     return 'ok\r\n';
   }
   if (env.FC_RECYCLE_FILES !== undefined) {
-    return fakeRecycleFiles(options, (target) => bin.set(target, { content: fs.readFileSync(target) }));
+    return fakeRecycleFiles(options, (target) => bin.set(target, { stamp: journal.stampOf(target), content: fs.readFileSync(target) }));
   }
   if (env.FC_BATCH !== undefined) {
     const lines = options.input.split('\n').filter(Boolean).map((line) => {
       const folder = Buffer.from(line, 'base64').toString('utf16le');
-      bin.set(folder, { folders: folders(folder) });
+      bin.set(folder, { stamp: journal.stampOf(folder), folders: folders(folder) });
       fs.rmSync(folder, { recursive: true });
       return `ok ${line}`;
     });
@@ -44,7 +46,7 @@ test.mock.method(childProcess, 'execFileSync', (file, args, options) => {
   }
   if (env.FC_TARGET !== undefined) {
     const stat = fs.lstatSync(env.FC_TARGET);
-    bin.set(env.FC_TARGET, stat.isDirectory() ? { folders: folders(env.FC_TARGET) } : { content: fs.readFileSync(env.FC_TARGET) });
+    bin.set(env.FC_TARGET, { stamp: journal.stampOf(env.FC_TARGET), ...(stat.isDirectory() ? { folders: folders(env.FC_TARGET) } : { content: fs.readFileSync(env.FC_TARGET) }) });
     fs.rmSync(env.FC_TARGET, { recursive: true });
     return undefined;
   }
@@ -407,4 +409,38 @@ test('a cross-drive move that cannot fully delete the source names the complete 
   fs.rmSync(path.join(one, 'Photos'), { recursive: true });
   assert.strictEqual(run('undo').failure, undefined);
   assert.deepStrictEqual(tree(dir), ['d one', 'd one/Photos', 'd two', 'f one/Photos/a.jpg', 'f one/Photos/locked.jpg']);
+});
+
+test('undo of an older rm does not bring back a newer version of the file, and can be retried (#467)', () => {
+  const dir = setup();
+  const file = path.join(dir, 'report.txt');
+  fs.writeFileSync(file, 'old');
+  run('rm', file);
+  const [first] = listRuns();
+  const old = bin.get(file);
+  fs.writeFileSync(file, 'a newer version');
+  run('rm', file);
+  const newer = bin.get(file);
+  const outcome = run('undo', `--run=${first.id}`);
+  assert.ok(outcome.failure);
+  assert.match(outcome.report, /\[mismatch\].*only has other versions/);
+  assert.ok(!fs.existsSync(file));
+  assert.strictEqual(bin.get(file), newer);
+  assert.strictEqual(listRuns().find((r) => r.id === first.id).undone, false);
+  bin.set(file, old);
+  assert.strictEqual(run('undo', `--run=${first.id}`).failure, undefined);
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), 'old');
+});
+
+test('a recycle step of an old journal without a stamp still restores, with a note (#467)', () => {
+  const dir = setup();
+  make(dir, ['a.txt']);
+  run('rm', path.join(dir, 'a.txt'));
+  const { file } = listRuns()[0];
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/,"stamp":\{[^}]*\}/, ''));
+  assert.strictEqual(journal.readJournal(file).steps[0].stamp, undefined);
+  const outcome = run('undo');
+  assert.strictEqual(outcome.failure, undefined);
+  assert.match(outcome.report, /Restore from the Recycle Bin: .*no size and time/);
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'a.txt');
 });
