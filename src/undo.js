@@ -10,6 +10,7 @@
 // - A move to another drive (a copy step and the delete of its source) goes back as one move: the item is copied back first and only then removed from the other drive (#455).
 //   A copy whose original is gone is never removed, because it may be the only one left.
 // - A step that cannot be reversed (a permanent delete, something a step replaced) is reported as irreversible, and does not stop the rest.
+// - A run that was killed during a removal may have sent files to the Recycle Bin without a step. The removal record names them, so they are treated as steps too, and a plain undo stops at such a run (#468).
 // - What was reversed is written back into the journal, so a run is never reversed twice and a second try continues where the first stopped.
 
 const fs = require('node:fs');
@@ -26,7 +27,25 @@ const LIST_LIMIT = 20;
 
 const exists = (p) => Boolean(fs.lstatSync(p, { throwIfNoEntry: false }));
 
-// The runs in the journal folder, newest first: { id, file, command, startedAt, steps, status, undone }.
+// The items of the removal record of a killed run that may be in the Recycle Bin without a step, as recycle steps: no outcome, no step, not restored by an earlier undo, and the file is not there as it was recorded.
+// A batch writes its steps and outcomes only after it ends, so a kill in the middle leaves up to one batch like this.
+// Items that were never sent are still in place, so they are left out. The seq is text, so it never equals the seq of a recorded step.
+function pendingRemovals(read) {
+  if (read.end || !Array.isArray(read.removal?.items)) return [];
+  const settled = new Set((read.outcomes ?? []).map((update) => update.index));
+  const recorded = new Set(read.steps.filter((step) => step.op === 'recycle').map((step) => step.path));
+  return read.removal.items.flatMap((item, index) => {
+    const seq = `pending-${index}`;
+    if (settled.has(index) || recorded.has(item.path) || read.reversed.has(seq)) return [];
+    // Records written before the time was kept (#468) can only say whether the file is there.
+    const stamp = item.mtimeMs === undefined ? undefined : { size: item.size, mtimeMs: item.mtimeMs };
+    // A journal can come from somewhere else, so a path that is not local is not even looked at here. reverse() refuses it.
+    if (journal.isLocalPath(item.path) && exists(item.path) && (stamp === undefined || unchanged({ stamp }, item.path, { dryRun: false }) === null)) return [];
+    return [{ seq, op: 'recycle', path: item.path, stamp, time: read.removal.createdAt }];
+  });
+}
+
+// The runs in the journal folder, newest first: { id, file, command, startedAt, steps, status, undone, pending }. pending is the number of files a killed removal may have sent without a step.
 function listRuns({ dir = journal.journalDir(), limit = LIST_LIMIT } = {}) {
   const runs = [];
   for (const file of journal.listJournals(dir)) {
@@ -42,6 +61,7 @@ function listRuns({ dir = journal.journalDir(), limit = LIST_LIMIT } = {}) {
       // A journal with no end line belongs to a process that was killed.
       status: read.end ? read.end.status : 'interrupted',
       undone: read.undone,
+      pending: read.undone ? 0 : pendingRemovals(read).length,
     });
   }
   return runs;
@@ -49,7 +69,7 @@ function listRuns({ dir = journal.journalDir(), limit = LIST_LIMIT } = {}) {
 
 function formatRuns(runs) {
   if (runs.length === 0) return 'No runs are recorded in the journal of this folder. The journal is in the folder the command worked on: run undo from there, or give --target=<folder>.';
-  return runs.map((run) => `${run.id}  ${run.startedAt}  ${run.command.padEnd(14)}  ${String(run.steps).padStart(4)} steps  ${run.status}${run.undone ? '  (undone)' : ''}`).join('\n');
+  return runs.map((run) => `${run.id}  ${run.startedAt}  ${run.command.padEnd(14)}  ${String(run.steps).padStart(4)} steps  ${run.status}${run.pending ? `  (${run.pending} more removed without a step)` : ''}${run.undone ? '  (undone)' : ''}`).join('\n');
 }
 
 // The run to undo: the one named by id (a prefix is enough), otherwise the newest run that is not undone, not itself an undo, and changed something.
@@ -61,8 +81,12 @@ function pickRun(id, dir) {
     if (found.length > 1) throw new FcError(`The id ${id} matches several runs. Give more characters.`);
     return found[0];
   }
-  const latest = runs.find((run) => !run.undone && run.command !== 'undo' && run.steps > 0);
+  const latest = runs.find((run) => !run.undone && run.command !== 'undo' && (run.steps > 0 || run.pending > 0));
   if (!latest) throw new FcError('There is no run to undo here. Run undo --list to see the runs, from the folder the command worked on or with --target=<folder>.');
+  // What the run really did is not certain, so the person looks at it first. Moving on to an older run would reverse something else without saying so.
+  if (latest.pending > 0) {
+    throw new FcError(`The newest run ${latest.id} (${latest.command}, ${latest.startedAt}) was interrupted while it sent files to the Recycle Bin, and ${latest.pending} of them may be there without a step in the journal. Nothing was reversed. Look at undo --run=${latest.id} --dry-run, then run undo --run=${latest.id}. To reverse an older run instead, choose it from undo --list with --run=ID.`);
+  }
   return latest;
 }
 
@@ -278,7 +302,8 @@ function undo({ id, dryRun = false, dir = journal.journalDir() } = {}) {
   const results = [];
   const moves = crossMoves(read.run, read.steps);
   const pairedDeletes = new Set(moves.values());
-  for (const step of [...read.steps].reverse()) {
+  // The pending items belong to the batch that was cut off, so they come after every recorded step.
+  for (const step of [...read.steps, ...pendingRemovals(read)].reverse()) {
     if (read.reversed.has(step.seq)) {
       results.push({ seq: step.seq, op: step.op, status: 'skipped', message: `Step ${step.seq} was already reversed` });
       continue;

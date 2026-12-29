@@ -112,9 +112,10 @@ test('the record goes into the change journal with path, size and reason, and th
   assert.match(log.createdAt, /^2026-11-01T09:05:07[+-]\d{2}:\d{2}$/);
   assert.strictEqual(log.target, dir);
   assert.strictEqual(log.version, 1);
+  const time = (...parts) => Math.floor(fs.statSync(path.join(dir, ...parts)).mtimeMs);
   assert.deepStrictEqual(log.items, [
-    { path: path.join(dir, 'a', '깨진.mp4'), size: 5, reason: '헤더 불일치', outcome: 'pending' },
-    { path: path.join(dir, 'b.mkv'), size: 0, reason: '크기 0', outcome: 'pending' },
+    { path: path.join(dir, 'a', '깨진.mp4'), size: 5, mtimeMs: time('a', '깨진.mp4'), reason: '헤더 불일치', outcome: 'pending' },
+    { path: path.join(dir, 'b.mkv'), size: 0, mtimeMs: time('b.mkv'), reason: '크기 0', outcome: 'pending' },
   ]);
   assert.ok(fs.existsSync(path.join(dir, 'a', '깨진.mp4')));
   assert.strictEqual(fs.readdirSync(dir).some((name) => REMOVAL_LOG.test(name)), false, 'no separate log file any more');

@@ -17,7 +17,7 @@
 // so a reverse replay must not delete it. Fields named source may be relative; every other path is absolute.
 //
 // Removal records (#415): remove-* commands write { type: "removal", kind, createdAt, target, count, items } before they send anything to the Recycle Bin
-// (every item { path, size, reason, outcome: "pending", details? }), then { type: "removal-outcome", updates: [{ index, outcome, error? }] } lines as the batches finish.
+// (every item { path, size, mtimeMs, reason, outcome: "pending", details? }), then { type: "removal-outcome", updates: [{ index, outcome, error? }] } lines as the batches finish.
 // This replaces the separate fctl-removed-*.json file.
 //
 // Where (#415): a hidden folder .fctl-journal inside the folder the command worked on, chosen by the command (see journalBase in src/execute.js):
