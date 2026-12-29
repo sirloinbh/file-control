@@ -35,11 +35,14 @@ function reasonTable(target, items, label = 'Path') {
   return table([{ label, width: '45%' }, { label: 'Reason' }], items.map((item) => [relativeTo(target, item.path ?? item.from), item.reason]));
 }
 
-// The table of names that will change. rows: [{ from, name, notes?, sidecars? }]. The sidecar files that are renamed with a video are named under it (#480). It shows the original path and the new name (changed part marked) side by side.
+// A product number was found although the metadata of the file could not be read. The reason can be long, so it is not in the badge (#486).
+const UNREAD = 'Could not read metadata';
+
+// The table of names that will change. rows: [{ from, name, notes?: [{ text, status?, detail? }], sidecars? }]. The sidecar files that are renamed with a video are named under it (#480). It shows the original path and the new name (changed part marked) side by side.
 function renameTable(target, rows, { status = 'moved' } = {}) {
   return table([{ label: 'Original path', width: '45%' }, { label: 'New name' }], rows.map((row) => [
     relativeTo(target, row.from),
-    html`${highlightChange(path.basename(row.from), row.name)}${(row.notes ?? []).map((note) => html` ${badge(note.status ?? status, note.text)}`)}${(row.sidecars ?? []).map((move) => html`<br><span class="muted">and its sidecar: ${path.basename(move.from)} -&gt; ${path.basename(move.to)}</span>`)}`,
+    html`${highlightChange(path.basename(row.from), row.name)}${(row.notes ?? []).map((note) => html` ${badge(note.status ?? status, note.text)}${note.detail ? ` ${note.detail}` : ''}`)}${(row.sidecars ?? []).map((move) => html`<br><span class="muted">and its sidecar: ${path.basename(move.from)} -&gt; ${path.basename(move.to)}</span>`)}`,
   ]));
 }
 
@@ -120,7 +123,7 @@ function productNumberView(result) {
     from: item.from,
     name: item.name,
     sidecars: item.sidecars,
-    notes: [{ text: `Found in the ${SOURCE_NAMES[item.source] ?? item.source}`, status: 'done' }, item.note && { text: `Could not read metadata: ${item.note}`, status: 'warning' }].filter(Boolean),
+    notes: [{ text: `Found in the ${SOURCE_NAMES[item.source] ?? item.source}`, status: 'done' }, item.note && { text: UNREAD, detail: item.note, status: 'warning' }].filter(Boolean),
   }));
   return html`${resultHead(result)}${summaryCards([
     { label: heading, value: result.renamed.length, tone: 'ok' },
@@ -131,7 +134,7 @@ function productNumberView(result) {
     { label: 'Failed', value: result.failed.length, tone: result.failed.length > 0 ? 'error' : undefined },
   ])}
 ${section('Failed', result.failed.length, reasonTable(t, result.failed))}
-${section('Numbers disagree', result.conflicts.length, table([{ label: 'Path', width: '45%' }, { label: 'Numbers' }], result.conflicts.map((item) => [relativeTo(t, item.path), html`${item.numbers.join(', ')}${item.note ? html` ${badge('warning', `Could not read metadata: ${item.note}`)}` : ''}`])))}
+${section('Numbers disagree', result.conflicts.length, table([{ label: 'Path', width: '45%' }, { label: 'Numbers' }], result.conflicts.map((item) => [relativeTo(t, item.path), html`${item.numbers.join(', ')}${item.note ? html` ${badge('warning', UNREAD)} ${item.note}` : ''}`])))}
 ${section('Skipped', result.skipped.length, reasonTable(t, result.skipped))}
 ${section(heading, result.renamed.length, renameTable(t, renamed), { always: true })}
 ${section('Already named', result.already.length, table([{ label: 'Path', width: '60%' }, { label: 'Number' }], result.already.map((item) => [relativeTo(t, item.path), item.number])))}

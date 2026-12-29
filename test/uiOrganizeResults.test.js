@@ -140,3 +140,14 @@ test('a preview is worded as the future and a run as the past, on cards and head
     }
   }
 });
+
+test('a metadata error is plain text beside a short badge (#486)', () => {
+  const note = 'EBUSY: resource busy or locked, <open>';
+  const lists = { already: [], notFound: [], skipped: [], failed: [] };
+  const body = organizeResultView('product-number', overJson({
+    target: 'D:\\t', dryRun: true, ...lists,
+    renamed: [{ from: 'D:\\t\\movie.mp4', name: 'ABC-123 movie.mp4', source: 'folder', note }],
+    conflicts: [{ path: 'D:\\t\\b.mp4', numbers: ['A-1', 'B-2'], note }],
+  })).text;
+  assert.strictEqual(body.split('<span class="badge badge-warning">Could not read metadata</span> EBUSY: resource busy or locked, &lt;open&gt;').length, 3);
+});

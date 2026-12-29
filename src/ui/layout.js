@@ -2,7 +2,8 @@
 
 // The common screen frame and parts (#251). The server builds the HTML and sends it, and client JS is not used (#250).
 // The CSS is put inside the document. Colors are set with :root variables and changed in the dark screen (prefers-color-scheme: dark).
-// So that no horizontal scroll appears even in a narrow window, tables have a fixed width and long paths wrap anywhere.
+// So that no horizontal scroll appears even in a narrow window, tables have a fixed width, and long paths and badges wrap anywhere.
+// Below 760px (200% zoom of a normal window too) each table row becomes a block with the column label before each value (#486).
 
 const { html, raw } = require('./html');
 
@@ -62,7 +63,16 @@ th, td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom
 th { font-weight: 600; color: var(--muted); font-size: 0.9rem; }
 tr:last-child td { border-bottom: 0; }
 .empty { color: var(--muted); }
-.badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.85rem; white-space: nowrap; }
+@media (max-width: 759px) {
+  table, tbody, tr, td { display: block; }
+  thead { position: absolute; left: -9999px; }
+  tr { padding: 6px 0; border-bottom: 1px solid var(--border); }
+  tr:last-child { border-bottom: 0; }
+  td { padding: 3px 10px; border-bottom: 0; }
+  td:empty { display: none; }
+  td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-size: 0.9rem; }
+}
+.badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 0.85rem; max-width: 100%; }
 .badge-ok { background: var(--ok-bg); color: var(--ok-text); }
 .badge-skip { background: var(--skip-bg); color: var(--skip-text); }
 .badge-warning { background: var(--warn-bg); color: var(--warn-text); }
@@ -91,7 +101,7 @@ function summaryCards(items) {
   return html`<div class="cards">${items.map(({ label, value, tone }) => html`<div class="card${tone ? ` card-${tone}` : ''}"><div class="value">${value}</div><div class="label">${label}</div></div>`)}</div>`;
 }
 
-// A status badge. It separates the status of a command result by color.
+// A status badge. It separates the status of a command result by color. The text is a short fixed phrase; a reason goes beside the badge as plain text (#486).
 const BADGES = {
   moved: ['ok', 'Moved'],
   done: ['ok', 'Done'],
@@ -106,12 +116,12 @@ function badge(status, text) {
 }
 
 // A table. columns: [{ label, width? }], rows: an array of arrays of cell values (strings are escaped, html`` and badge() are left as they are).
-// width is a CSS width such as '40%'. Long paths wrap inside the cell.
+// width is a CSS width such as '40%'. Long paths wrap inside the cell. Each cell carries its column label for the narrow layout.
 function table(columns, rows, { empty = 'No items.' } = {}) {
   const head = html`<colgroup>${columns.map((column) => (column.width ? html`<col style="width: ${column.width}">` : html`<col>`))}</colgroup><thead><tr>${columns.map((column) => html`<th scope="col">${column.label}</th>`)}</tr></thead>`;
   const body = rows.length === 0
     ? html`<tr><td class="empty" colspan="${columns.length}">${empty}</td></tr>`
-    : rows.map((cells) => html`<tr>${cells.map((cell) => html`<td>${cell}</td>`)}</tr>`);
+    : rows.map((cells) => html`<tr>${cells.map((cell, i) => html`<td${columns[i]?.label ? html` data-label="${columns[i].label}"` : ''}>${cell}</td>`)}</tr>`);
   return html`<table>${head}<tbody>${body}</tbody></table>`;
 }
 

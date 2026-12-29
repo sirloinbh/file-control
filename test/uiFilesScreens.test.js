@@ -141,8 +141,8 @@ test('ls shows name, type, size and modified time, and links folders to ls and f
   const body = await res.text();
   assert.match(body, /<th scope="col">Name<\/th>/);
   assert.match(body, /<th scope="col">Modified<\/th>/);
-  assert.match(body, />sub<\/a><\/td><td>Folder<\/td>/);
-  assert.match(body, /a &amp; b\.txt<\/a><\/td><td>File<\/td><td>2\.0KB<\/td><td>\d{4}-\d\d-\d\d \d\d:\d\d<\/td>/);
+  assert.match(body, />sub<\/a><\/td><td[^>]*>Folder<\/td>/);
+  assert.match(body, /a &amp; b\.txt<\/a><\/td><td[^>]*>File<\/td><td[^>]*>2\.0KB<\/td><td[^>]*>\d{4}-\d\d-\d\d \d\d:\d\d<\/td>/);
   assert.doesNotMatch(body, /a & b/, 'file names are escaped');
   assert.match(body, /href="\/files\/cat\?file=[^"]*a\+%26\+b\.txt"/);
   assert.match(body, /href="\/files\/ls\?dir=[^"]*sub"/);
@@ -159,10 +159,10 @@ test('ls labels a junction as a link to a folder with an ls link, and a broken l
   fs.rmdirSync(gone);
   const { get } = await serve(t);
   const body = await (await get(`/files/ls?${new URLSearchParams({ dir })}`)).text();
-  assert.match(body, /href="\/files\/ls\?dir=[^"]*junc">junc<\/a> <span class="muted">-> [^<]*real[^<]*<\/span><\/td><td>Link to a folder<\/td>/);
+  assert.match(body, /href="\/files\/ls\?dir=[^"]*junc">junc<\/a> <span class="muted">-> [^<]*real[^<]*<\/span><\/td><td[^>]*>Link to a folder<\/td>/);
   assert.match(body, /href="\/files\/ls\?dir=[^"]*junc"/);
   assert.doesNotMatch(body, /files\/cat\?file=[^"]*junc"/);
-  assert.match(body, /broken <span class="muted">[^<]*<\/span><\/td><td>Broken link<\/td>/);
+  assert.match(body, /broken <span class="muted">[^<]*<\/span><\/td><td[^>]*>Broken link<\/td>/);
   assert.doesNotMatch(body, /href="[^"]*broken"/);
 });
 

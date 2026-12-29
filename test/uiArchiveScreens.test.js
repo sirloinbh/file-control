@@ -190,8 +190,8 @@ test('extract-all: form -> preview -> run -> result table, originals left alone 
   assert.strictEqual(run.job.outcome.ran, true, run.body);
   assert.match(run.body, /badge-ok">Extracted</);
   assert.match(run.body, /Left as it is/);
-  assert.match(run.body, /<td>one<\/td><td>1<\/td>/);
-  assert.match(run.body, /<td>two<\/td><td>2<\/td>/);
+  assert.match(run.body, /<td[^>]*>one<\/td><td[^>]*>1<\/td>/);
+  assert.match(run.body, /<td[^>]*>two<\/td><td[^>]*>2<\/td>/);
   assert.strictEqual(fs.readFileSync(path.join(dir, 'two', 'c.txt'), 'utf8'), 'c');
   assert.ok(fs.existsSync(a) && fs.existsSync(b), 'the originals stay without --remove-archives');
 });
