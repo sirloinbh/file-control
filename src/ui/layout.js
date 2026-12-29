@@ -71,6 +71,7 @@ tr:last-child td { border-bottom: 0; }
 .menu li { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
 .menu .detail { color: var(--muted); font-size: 0.9rem; margin: 4px 0 0; }
 .muted { color: var(--muted); }
+.default-submit { position: absolute; left: -9999px; }
 code { font-family: Consolas, "Cascadia Mono", monospace; }
 pre.report { font-family: Consolas, "Cascadia Mono", monospace; font-size: 0.9rem; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 12px 0; }
 `;
