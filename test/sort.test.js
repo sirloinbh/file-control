@@ -5,6 +5,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const childProcess = require('node:child_process');
 
 // The temporary folder is under the AppData of the real user folder and is refused as a protected path, so the user folder is swapped with a fake path.
 test.mock.method(os, 'homedir', () => path.join(path.parse(os.tmpdir()).root, 'fc-no-such-home'));
@@ -273,4 +274,16 @@ test('undo of a recursive month sort removes nested folders too (#427)', () => {
   assert.ok(fs.existsSync(path.join(dir, '2026-05', 'b.txt')));
   run(['undo', `--target=${dir}`]);
   assert.deepStrictEqual(listAll(dir).filter((p) => !p.startsWith('.fctl-journal')), ['a', 'a/b.txt']);
+});
+
+test('a recursive sort leaves a portable program and a hidden folder whole, and an .exe beside a .dll in the target is still sorted (#471)', { skip: process.platform !== 'win32' && 'Windows attributes' }, () => {
+  const dir = tempDir();
+  make(dir, ['App/tool.exe', 'App/lib.dll', 'App/data.bin', 'App/res/icon.png', 'secret/b.mp4', 'sub/a.mp4', 'setup.exe', 'loose.dll']);
+  childProcess.execFileSync('attrib', ['+h', path.join(dir, 'secret')]);
+  const result = sortBy(dir, { by: 'kind', recursive: true });
+  assert.deepStrictEqual(result.skipped.map((s) => [path.relative(dir, s.path), s.reason]).sort(), [
+    ['App', 'Left whole because it is a program folder holding both executables and DLLs.'],
+    ['secret', 'Left whole because it is a folder with the hidden attribute.'],
+  ]);
+  for (const name of ['App/tool.exe', 'App/lib.dll', 'App/data.bin', 'App/res/icon.png', 'secret/b.mp4', 'Videos/a.mp4', 'Installers/setup.exe', 'Other/loose.dll']) assert.ok(fs.existsSync(path.join(dir, name)), name);
 });

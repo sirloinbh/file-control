@@ -501,7 +501,7 @@ fctl du D:Videos --depth=2 --top=10
 `fctl sort-by <target> --by=kind|month` moves the files directly in the target into subfolders. You can check first with `--dry-run`.
 
 - **`--by=kind`** uses the extension: `Videos`, `Images`, `Documents`, `Archives`, `Audio`, `Installers`, and `Other` for everything else. **`--by=month`** uses the modified time in local time (`2026-11`).
-- **It only looks at files directly in the target.** `--recursive` also takes files from subfolders and moves them into the folders under the target. The folders it empties are left for `flatten` and `collapse`. A file already anywhere below its destination folder (`Videos/2020/a.mp4`) stays, and nested project folders (a project marker such as `package.json`) and program folders (`node_modules` and so on) are left whole and reported.
+- **It only looks at files directly in the target.** `--recursive` also takes files from subfolders and moves them into the folders under the target. The folders it empties are left for `flatten` and `collapse`. A file already anywhere below its destination folder (`Videos/2020/a.mp4`) stays, and nested project folders (a project marker such as `package.json`), program folders (`node_modules` and so on, and a folder that holds an executable and a DLL together) and hidden folders are left whole and reported, the same rule as in `flatten` (#471).
 - **It never overwrites.** If the destination name is taken (by an existing file or by another file in the same run), the file stays and is reported as skipped.
 - **A file already in its destination folder stays**, so a second run changes nothing.
 - **A video's subtitle and sidecar files go with it** (`a.srt`, `a.en.srt`, `a.jpg` next to `a.mp4`, the same rule as `rename` and `mv`), so a sort never separates them, whatever the rule says about the sidecar itself. If one of their names is taken in the destination folder, the video and all its sidecars stay and the report says why. A sidecar next to a video that stays also stays.
@@ -582,7 +582,7 @@ What counts as junk (the reason is printed on each line):
 What it leaves alone:
 
 - **Files that changed in the last 5 minutes, have a download marker beside them, or have a future time** are kept and shown as `Kept` (they may still be written), by the same rules as the other `remove-*` commands. So are files on a volume without a Recycle Bin, hard links of a deleted file, and paths too long for the Recycle Bin.
-- **Project folders** (a project marker such as `package.json`), **program folders** (`node_modules` and so on), the Windows system folders, removal logs and leftovers of failed moves (`.fctl-old-*`) are not looked at. A repository inside the target makes it refuse, as in `flatten`.
+- **Project folders** (a project marker such as `package.json`), **program folders** (`node_modules` and so on, and a folder that holds an executable and a DLL together) and hidden folders are not looked at, and are listed as skipped (#471). The Windows system folders, removal logs and leftovers of failed moves (`.fctl-old-*`) are not looked at. A repository inside the target makes it refuse, as in `flatten`.
 - **A changed list makes the value stale.** The value covers each file and its stamp, each copy's original and its stamp, and the reasons, so a changed file or a different `--older` gives a new value and nothing is deleted with the old one.
 
 ## Subtitles and sidecar files
