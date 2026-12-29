@@ -20,6 +20,14 @@ const STOP_PATH = '/job/stop';
 // With no progress line for this long, the status page warns that the job may be stuck (it never stops the job by itself).
 const STALL_MS = 60_000;
 
+// Whether a job sends (or can send) items to the Recycle Bin, so its status page says what ending it by hand can do (#464). A preview changes nothing.
+const RECYCLING = new Set(['rm', 'flatten', 'collapse', 'clean-downloads']);
+function recycles(job) {
+  const [command] = job.argv;
+  if (job.mode === 'preview' || job.argv.includes('--dry-run') || job.argv.includes('--permanent')) return false;
+  return RECYCLING.has(command) || command.startsWith('remove-') || (command === 'mv' && job.argv.includes('--force')) || (command === 'extract-all' && job.argv.includes('--remove-archives'));
+}
+
 const statusUrl = (job) => `${STATUS_PATH}?id=${encodeURIComponent(job.id)}`;
 const resultUrl = (job) => `${RESULT_PATH}?id=${encodeURIComponent(job.id)}`;
 
@@ -74,17 +82,43 @@ function statusPage(jobs, job, { available, tokenField = '' } = {}) {
     refresh: { seconds: REFRESH_SECONDS },
     alerts: [
       { kind: 'info', message: `Running. Elapsed time ${formatElapsed(jobs.elapsed(job))}. This page refreshes every ${REFRESH_SECONDS} seconds.` },
-      ...(job.stopRequested ? [{ kind: 'warning', message: 'Still stopping. The job process has not ended yet. This page keeps refreshing.' }] : []),
-      ...(idle >= STALL_MS ? [{ kind: 'warning', message: `No progress for ${formatElapsed(idle)}. The job may be stuck. You can stop it below.` }] : []),
+      ...(job.finishingRecycle ? [{ kind: 'warning', message: 'Stop requested: finishing the current Recycle Bin move. The job ends right after it. Do not close the fctl window or end PowerShell now: files can be lost.' }]
+        : job.stopRequested ? [{ kind: 'warning', message: 'Still stopping. The job process has not ended yet. This page keeps refreshing.' }] : []),
+      ...(idle >= STALL_MS && !job.finishingRecycle ? [{ kind: 'warning', message: `No progress for ${formatElapsed(idle)}. The job may be stuck. You can stop it below.` }] : []),
     ],
+    body: html`${commandLine(job)}
+${job.finishingRecycle ? forceStopLink(job) : stopForm(job, tokenField)}
+<h2>Progress</h2>
+${linesBlock(recent, skipped)}`,
+  });
+}
+
+function stopForm(job, tokenField) {
+  const hint = recycles(job)
+    ? 'This job sends files to the Recycle Bin. Stopping waits for the current Recycle Bin move to end; ending fctl or PowerShell by hand during a move can lose files. Work already done is not undone.'
+    : 'Work already done, such as moved files, is not undone.';
+  return html`<form method="post" action="${STOP_PATH}">
+${tokenField}<input type="hidden" name="id" value="${job.id}">
+<button type="submit">Stop job</button>
+<span class="muted">${hint}</span>
+</form>`;
+}
+
+// The status page reopens every second, which would clear a checkbox, so the forced stop has a page of its own.
+const forceStopLink = (job) => html`<p><a href="${STOP_PATH}?id=${encodeURIComponent(job.id)}">End it now anyway (files can be lost)</a></p>`;
+
+function forceStopPage(job, { available, tokenField = '' }) {
+  return page({
+    title: 'End the job during a Recycle Bin move',
+    available,
+    alerts: [{ kind: 'error', message: 'Files can be lost. A Recycle Bin move that is ended midway can leave files in neither the folder nor the Recycle Bin, and nothing records which ones. A large folder can take minutes, so wait unless the move is really stuck.' }],
     body: html`${commandLine(job)}
 <form method="post" action="${STOP_PATH}">
 ${tokenField}<input type="hidden" name="id" value="${job.id}">
-<button type="submit">Stop job</button>
-<span class="muted">Work already done, such as moved files, is not undone.</span>
+<p><label><input type="checkbox" name="force" value="on" required> I understand that files can be lost.</label></p>
+<button type="submit">End it now</button>
 </form>
-<h2>Progress</h2>
-${linesBlock(recent, skipped)}`,
+<p><a href="${statusUrl(job)}">Keep waiting</a></p>`,
   });
 }
 
@@ -233,11 +267,18 @@ function jobRoutes(jobs, { views = {}, specs = [] } = {}) {
       return { body: statusPage(jobs, job, { available, tokenField }) };
     }],
     [STOP_PATH, {
+      GET: (req, { available, tokenField }) => {
+        const job = jobFromRequest(jobs, req);
+        if (!job) return notFound(available);
+        // The confirmation is only for a job that is waiting for a Recycle Bin move.
+        if (job.status !== 'running' || !job.finishingRecycle) return { status: 303, headers: { Location: statusUrl(job) }, body: '' };
+        return { body: forceStopPage(job, { available, tokenField }) };
+      },
       POST: async (req, { available, form }) => {
         const job = form && form.get('id') ? jobs.get(form.get('id')) : undefined;
         if (!job) return notFound(available);
         // A finished job is not touched: it just goes to its result.
-        await jobs.stop(job);
+        await jobs.stop(job, { force: job.finishingRecycle && form.get('force') === 'on' });
         return { status: 303, headers: { Location: resultUrl(job) }, body: '' };
       },
     }],
