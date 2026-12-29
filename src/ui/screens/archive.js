@@ -13,7 +13,7 @@ const { FcError } = require('../../commands');
 const { html } = require('../html');
 const { page, table, alertBox } = require('../layout');
 const { describeArchiveFormat, extractAllView, unzipDest, unzipSpace } = require('../archive');
-const { refuseProtected, trailingDotOrSpacePart } = require('../protectedPath');
+const { refuseProtected, trailingDotOrSpacePart, isFullPath } = require('../protectedPath');
 
 const AREA = '/archive';
 
@@ -29,7 +29,7 @@ function parseLines(text) {
 // person in a browser, so a relative path is refused (as on the file screens).
 function checkedPath(text, label) {
   if (/[\0\r\n]/.test(text)) throw new FcError(`${label} cannot contain a line break: ${JSON.stringify(text)}`);
-  if (!path.isAbsolute(text)) throw new FcError(`${label} must be a full path such as C:\\Users\\you\\Downloads\\a.zip: ${text}`);
+  if (!isFullPath(text)) throw new FcError(`${label} must be a full path such as C:\\Users\\you\\Downloads\\a.zip: ${text}`);
   if (process.platform === 'win32' && /^[\\/]{2}/.test(text) && !/^\\\\\?\\[A-Za-z]:/.test(text)) {
     throw new FcError(`Network and device paths are not used: ${text}`);
   }
