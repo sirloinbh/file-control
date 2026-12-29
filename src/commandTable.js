@@ -12,7 +12,7 @@ const COMMANDS = [
   { name: 'write', usage: 'write <file> [content]', summary: 'create a file (reads standard input if no content)', kind: 'basic', force: true },
   { name: 'append', usage: 'append <file> [content]', summary: 'append content to a file', kind: 'basic' },
   { name: 'cat', usage: 'cat <file>', summary: 'show file contents', kind: 'basic' },
-  { name: 'rename', usage: 'rename <path> <new-name>', summary: 'rename within the same folder', kind: 'basic', force: true, sidecars: true },
+  { name: 'rename', usage: 'rename <path> <new-name>', summary: 'rename within the same folder', kind: 'basic', force: true, permanent: true, sidecars: true },
   { name: 'mv', usage: 'mv <source...> <dest>', summary: 'move (into the destination if it is a folder)', kind: 'basic', force: true, permanent: true, sidecars: true },
   { name: 'cp', usage: 'cp <source...> <dest>', summary: 'copy', kind: 'basic', force: true },
   { name: 'rm', usage: 'rm <path...>', summary: 'send to the Recycle Bin', kind: 'basic', permanent: true, sidecars: true },
@@ -72,11 +72,11 @@ function misplacedFlagMessage(command, flags) {
   return [
     only('remove-archives', named('removeArchives'), '--remove-archives can be used only with extract-all.'),
     only('yes', named('yes'), `--yes can be used only with ${named('yes').join(', ')}.`),
-    // mv --permanent only decides what happens to the item that --force replaces, so without --force it does nothing.
-    basic && command === 'mv' && flags.has('permanent') && !flags.has('force')
-      ? 'mv --permanent only applies with --force (it deletes the replaced item permanently instead of sending it to the Recycle Bin).' : undefined,
+    // For mv and rename, --permanent only decides what happens to the item that --force replaces, so without --force it does nothing.
+    (command === 'mv' || command === 'rename') && flags.has('permanent') && !flags.has('force')
+      ? `${command} --permanent only applies with --force (it deletes the replaced item permanently instead of sending it to the Recycle Bin).` : undefined,
     basic ? only('force', FORCE_COMMANDS, `${command} does not use --force. --force can be used with ${FORCE_COMMANDS.join(', ')}.`) : undefined,
-    basic ? only('permanent', PERMANENT_COMMANDS, `${command} does not use --permanent. --permanent can be used with ${PERMANENT_COMMANDS.join(' and ')}.`) : undefined,
+    basic ? only('permanent', PERMANENT_COMMANDS, `${command} does not use --permanent. --permanent can be used with ${andList(PERMANENT_COMMANDS)}.`) : undefined,
     only('include-lowercase', named('includeLowercase'), '--include-lowercase can be used only with normalize.'),
     ...Object.entries(VALUE_FLAG_FIELDS).map(([flag, field]) => only(flag, named(field), `--${flag} can be used only with ${andList(named(field))}.`)),
     only('date-prefix', named('renamePattern'), '--date-prefix can be used only with rename-pattern.'),

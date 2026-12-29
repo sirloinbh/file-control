@@ -13,6 +13,7 @@ const { fakeRecycleFiles } = require('./fakeRecycleFiles');
 // so that the fake restore can put it back, the way the real Recycle Bin would. It keeps only the last version of a path, and compares it with the stamp like RESTORE_SCRIPT;
 // the script itself runs with real PowerShell in test/restore.test.js.
 const bin = new Map();
+let heldFiles = 0;
 const realExecFileSync = childProcess.execFileSync;
 function folders(dir) {
   return fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(e.parentPath, e.name));
@@ -28,7 +29,8 @@ test.mock.method(childProcess, 'execFileSync', (file, args, options) => {
     if (kept.folders) {
       fs.mkdirSync(env.FC_RESTORE);
       for (const sub of kept.folders) fs.mkdirSync(sub, { recursive: true });
-    } else fs.writeFileSync(env.FC_RESTORE, kept.content);
+    } else if (kept.held) fs.renameSync(kept.held, env.FC_RESTORE);
+    else fs.writeFileSync(env.FC_RESTORE, kept.content);
     bin.delete(env.FC_RESTORE);
     return 'ok\r\n';
   }
@@ -46,8 +48,16 @@ test.mock.method(childProcess, 'execFileSync', (file, args, options) => {
   }
   if (env.FC_TARGET !== undefined) {
     const stat = fs.lstatSync(env.FC_TARGET);
-    bin.set(env.FC_TARGET, { stamp: journal.stampOf(env.FC_TARGET), ...(stat.isDirectory() ? { folders: folders(env.FC_TARGET) } : { content: fs.readFileSync(env.FC_TARGET) }) });
-    fs.rmSync(env.FC_TARGET, { recursive: true });
+    const kept = { stamp: journal.stampOf(env.FC_TARGET) };
+    if (stat.isDirectory()) {
+      bin.set(env.FC_TARGET, { ...kept, folders: folders(env.FC_TARGET) });
+      fs.rmSync(env.FC_TARGET, { recursive: true });
+    } else {
+      // Like the real one, the file itself moves away and back, so it keeps its file ID and time.
+      const held = path.join(process.env.FCTL_JOURNAL_DIR, `held-${heldFiles += 1}`);
+      bin.set(env.FC_TARGET, { ...kept, held, content: fs.readFileSync(env.FC_TARGET) });
+      fs.renameSync(env.FC_TARGET, held);
+    }
     return undefined;
   }
   return realExecFileSync(file, args, options);
@@ -588,4 +598,43 @@ test('rm to the Recycle Bin that fails on a later item lists the earlier ones (#
   // b.txt is gone when its turn comes: it was named twice.
   assert.throws(() => run('rm', path.join(dir, 'a.txt'), path.join(dir, 'b.txt'), path.join(dir, 'b.txt')), (err) => /does not exist: .*b\.txt\nItems already handled:\nMove to the Recycle Bin: .*a\.txt\nMove to the Recycle Bin: .*b\.txt$/.test(err.message));
   assert.ok(bin.has(path.join(dir, 'a.txt')) && bin.has(path.join(dir, 'b.txt')));
+});
+
+test('undo of rename --force brings back both the renamed and the replaced file (#465)', () => {
+  const dir = setup();
+  make(dir, ['a.txt', 'b.txt']);
+  const before = tree(dir);
+  run('rename', '--force', path.join(dir, 'a.txt'), 'b.txt');
+  assert.deepStrictEqual(tree(dir), ['f b.txt']);
+  assert.strictEqual(run('undo').failure, undefined);
+  assert.deepStrictEqual(tree(dir), before);
+  for (const name of ['a.txt', 'b.txt']) assert.strictEqual(fs.readFileSync(path.join(dir, name), 'utf8'), name);
+});
+
+test('the sidecars follow a video renamed with --force even when the replaced video cannot be recycled (#465)', (t) => {
+  const dir = setup();
+  make(dir, ['a.mp4', 'a.srt', 'b.mp4']);
+  const fake = childProcess.execFileSync;
+  t.mock.method(childProcess, 'execFileSync', (file, args, options) => {
+    if (options?.env?.FC_TARGET !== undefined) throw Object.assign(new Error('recycle'), { status: 77, stdout: '' });
+    return fake(file, args, options);
+  });
+  assert.throws(() => run('rename', '--force', path.join(dir, 'a.mp4'), 'b.mp4'), /Moved, but could not send to the Recycle Bin the previous destination: .*\.fctl-old-/);
+  const names = fs.readdirSync(dir);
+  assert.ok(names.includes('b.srt') && !names.includes('a.srt'));
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'b.mp4'), 'utf8'), 'a.mp4');
+});
+
+test('when a sidecar cannot follow a rename --force, the error says where the replaced video is (#465)', (t) => {
+  const dir = setup();
+  make(dir, ['a.mp4', 'a.srt', 'b.mp4']);
+  const renameSync = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (path.basename(to) === 'b.srt') throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+    return renameSync(from, to);
+  });
+  assert.throws(() => run('rename', '--force', path.join(dir, 'a.mp4'), 'b.mp4'), /locked The item that was at .*b\.mp4 is in the Recycle Bin/);
+  assert.deepStrictEqual(tree(dir), ['f a.mp4', 'f a.srt']);
+  assert.strictEqual(run('undo').failure, undefined);
+  assert.deepStrictEqual(tree(dir), ['f a.mp4', 'f a.srt', 'f b.mp4']);
 });

@@ -8,7 +8,7 @@ const { html } = require('./html');
 const { page, alertBox, table } = require('./layout');
 const { formatSize } = require('../commands');
 const { BusyError, formatElapsed, KEPT_HEAD_LINES: KEPT_HEAD } = require('./jobs');
-const { dangerConfirmations, dangerOptionsOf, resultSection, isOn } = require('./flow');
+const { dangerConfirmations, dangerOptionsOf, recyclesReplaced, resultSection, isOn } = require('./flow');
 
 const STATUS_PATH = '/job';
 const RESULT_PATH = '/job/result';
@@ -25,7 +25,7 @@ const RECYCLING = new Set(['rm', 'flatten', 'collapse', 'clean-downloads']);
 function recycles(job) {
   const [command] = job.argv;
   if (job.mode === 'preview' || job.argv.includes('--dry-run') || job.argv.includes('--permanent')) return false;
-  return RECYCLING.has(command) || command.startsWith('remove-') || (command === 'mv' && job.argv.includes('--force')) || (command === 'extract-all' && job.argv.includes('--remove-archives'));
+  return RECYCLING.has(command) || command.startsWith('remove-') || ((command === 'mv' || command === 'rename') && job.argv.includes('--force')) || (command === 'extract-all' && job.argv.includes('--remove-archives'));
 }
 
 const statusUrl = (job) => `${STATUS_PATH}?id=${encodeURIComponent(job.id)}`;
@@ -137,7 +137,7 @@ function runForm(spec, job, outcome, { tokenField, jobs }) {
   return html`<h2>Run</h2>
 <form method="post" action="${spec.path}/run">
 ${tokenField}${hidden}<input type="hidden" name="fingerprint" value="${outcome.fingerprint}">
-${dangerConfirmations(options)}
+${dangerConfirmations(options, job.argv)}
 ${runButton(jobs, spec.runLabel ?? 'Run')}
 </form>`;
 }
@@ -185,7 +185,7 @@ const OVERWRITE_HOW = {
   rename: 'The item below is replaced by the renamed item.',
   zip: 'The file below is replaced by the new archive.',
 };
-function destinationsTable(outcome) {
+function destinationsTable(outcome, argv) {
   if (!Array.isArray(outcome.destinations)) return '';
   const present = outcome.destinations.filter((item) => item.type !== 'missing');
   const heading = html`<h2>Will be overwritten</h2>`;
@@ -203,7 +203,7 @@ function destinationsTable(outcome) {
       isLink ? '' : formatSize(item.size),
     ];
   });
-  return html`${heading}<p>${how} ${present.length} existing item${present.length === 1 ? '' : 's'} at the destination, ${formatSize(size)} in all. Overwritten files cannot be restored.</p>
+  return html`${heading}<p>${how} ${present.length} existing item${present.length === 1 ? '' : 's'} at the destination, ${formatSize(size)} in all. ${recyclesReplaced(argv) ? 'The replaced items go to the Recycle Bin.' : 'Overwritten files cannot be restored.'}</p>
 ${table([{ label: 'Destination' }, { label: 'Type', width: '14%' }, { label: 'Items inside', width: '18%' }, { label: 'Total size', width: '16%' }], rows)}`;
 }
 
@@ -251,7 +251,7 @@ function resultPage(jobs, job, { available, views = {}, specs = [], tokenField =
     body: html`${commandLine(job)}
 <p class="muted">Elapsed ${formatElapsed(jobs.elapsed(job))}</p>
 ${before}${content}
-${after ? html`${sourcesTable(job.outcome)}${destinationsTable(job.outcome)}` : ''}${after}
+${after ? html`${sourcesTable(job.outcome)}${destinationsTable(job.outcome, job.argv)}` : ''}${after}
 ${lines}`,
   });
 }

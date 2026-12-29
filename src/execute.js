@@ -266,7 +266,7 @@ function executeCommand(argv, { progress, readStdin = defaultReadStdin }) {
       return done(fc.readFile(args[0]));
     case 'rename':
       need(args, 2, 'rename <path> <new-name>');
-      return done(fc.rename(args[0], args[1], { force, dryRun, info, sidecars }));
+      return done(fc.rename(args[0], args[1], { force, dryRun, permanent: flags.has('permanent'), info, sidecars }));
     case 'mv': {
       need(args, 2, 'mv <source...> <dest>');
       const lines = fc.move(args.slice(0, -1), args[args.length - 1], { force, dryRun, permanent: flags.has('permanent'), info, sidecars });
