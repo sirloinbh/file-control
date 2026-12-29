@@ -178,8 +178,17 @@ function rename(target, newName, { force = false, dryRun = false, permanent = fa
   const note = replaces && dryRun ? ` (overwrites; ${replacedNote(permanent)})` : '';
   if (note !== '' && info) info.overwrites = true;
   // A replaced item is set aside and recycled like the one mv --force replaces, not overwritten in place (#465).
-  const first = perform(`Rename: ${target} -> ${dest}${note}`, dryRun, () => (replaces ? moveReplacing(target, dest, { permanent }) : journal.rename(target, dest)));
-  if (group.length === 0) return first;
+  let asideLeft;
+  const first = perform(`Rename: ${target} -> ${dest}${note}`, dryRun, () => {
+    if (!replaces) return journal.rename(target, dest);
+    try {
+      moveReplacing(target, dest, { permanent });
+    } catch (err) {
+      // The item has its new name already, so its sidecars still follow it, and the error is thrown after that.
+      if (!(err instanceof AsideLeftError)) throw err;
+      asideLeft = err;
+    }
+  });
   const lines = [first];
   const done = [];
   for (const move of group) {
@@ -188,12 +197,18 @@ function rename(target, newName, { force = false, dryRun = false, permanent = fa
       done.push(move);
     } catch (err) {
       if (dryRun) throw err;
-      putBack([...done.map((m) => [m.to, m.from]), [dest, target]], err);
-      // Its name there is the temporary one it was set aside under, so undo of this run is the easy way back.
-      if (replaces && !permanent) throw new FcError(`${err.message} The item that was at ${dest} is in the Recycle Bin.`);
+      // What happened to the replaced item is said in every case. In the Recycle Bin it has the temporary name it was set aside under, so undo of this run is the easy way back.
+      const fate = !replaces ? '' : ` ${asideLeft?.message ?? `The item that was at ${dest} ${permanent ? 'was deleted permanently' : 'is in the Recycle Bin'}.`}`;
+      try {
+        putBack([...done.map((m) => [m.to, m.from]), [dest, target]], err);
+      } catch (stuck) {
+        throw new FcError(`${stuck.message}${fate}`);
+      }
+      if (fate !== '') throw new FcError(`${err.message}${fate}`);
       throw err;
     }
   }
+  if (asideLeft) throw asideLeft;
   return lines.join('\n');
 }
 
@@ -239,6 +254,9 @@ function copyAcross(src, dest) {
 
 // A move to another drive copied everything, and only the source could not be fully deleted.
 class SourceLeftError extends FcError {}
+
+// The move is done, and only the replaced item, set aside under a temporary name, is still there.
+class AsideLeftError extends FcError {}
 
 function moveOne(src, dest) {
   try {
@@ -298,7 +316,7 @@ function moveReplacing(src, target, { permanent = false } = {}) {
   try {
     remove([aside], { permanent, checkVolume: false });
   } catch (err) {
-    throw new FcError(`Moved, but could not ${permanent ? 'delete' : 'send to the Recycle Bin'} the previous destination: ${aside} (${err.message})`);
+    throw new AsideLeftError(`Moved, but could not ${permanent ? 'delete' : 'send to the Recycle Bin'} the previous destination: ${aside} (${err.message})`);
   }
 }
 

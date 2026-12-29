@@ -610,3 +610,31 @@ test('undo of rename --force brings back both the renamed and the replaced file 
   assert.deepStrictEqual(tree(dir), before);
   for (const name of ['a.txt', 'b.txt']) assert.strictEqual(fs.readFileSync(path.join(dir, name), 'utf8'), name);
 });
+
+test('the sidecars follow a video renamed with --force even when the replaced video cannot be recycled (#465)', (t) => {
+  const dir = setup();
+  make(dir, ['a.mp4', 'a.srt', 'b.mp4']);
+  const fake = childProcess.execFileSync;
+  t.mock.method(childProcess, 'execFileSync', (file, args, options) => {
+    if (options?.env?.FC_TARGET !== undefined) throw Object.assign(new Error('recycle'), { status: 77, stdout: '' });
+    return fake(file, args, options);
+  });
+  assert.throws(() => run('rename', '--force', path.join(dir, 'a.mp4'), 'b.mp4'), /Moved, but could not send to the Recycle Bin the previous destination: .*\.fctl-old-/);
+  const names = fs.readdirSync(dir);
+  assert.ok(names.includes('b.srt') && !names.includes('a.srt'));
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'b.mp4'), 'utf8'), 'a.mp4');
+});
+
+test('when a sidecar cannot follow a rename --force, the error says where the replaced video is (#465)', (t) => {
+  const dir = setup();
+  make(dir, ['a.mp4', 'a.srt', 'b.mp4']);
+  const renameSync = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (path.basename(to) === 'b.srt') throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+    return renameSync(from, to);
+  });
+  assert.throws(() => run('rename', '--force', path.join(dir, 'a.mp4'), 'b.mp4'), /locked The item that was at .*b\.mp4 is in the Recycle Bin/);
+  assert.deepStrictEqual(tree(dir), ['f a.mp4', 'f a.srt']);
+  assert.strictEqual(run('undo').failure, undefined);
+  assert.deepStrictEqual(tree(dir), ['f a.mp4', 'f a.srt', 'f b.mp4']);
+});
