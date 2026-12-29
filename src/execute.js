@@ -378,7 +378,7 @@ function executeCommand(argv, { progress, readStdin = defaultReadStdin, base }) 
         const runs = listRuns({ dir: journal.journalDir(values.get('target')) });
         return done(runs, formatRuns(runs));
       }
-      const result = undo({ id: values.get('run'), dryRun, dir: journal.journalDir(values.get('target')) });
+      const result = undo({ id: values.get('run'), dryRun, dir: journal.journalDir(values.get('target')), onProgress: progress });
       const report = formatUndo(result);
       // A step that was not touched because the state changed is part of what the user must see, so the run ends as a failure with the report on standard output.
       return done(result, report, result.steps.some((s) => s.status === 'mismatch') ? Object.assign(new fc.FcError(`Some steps were not reversed because the files changed since the run.`), { output: report }) : undefined);
