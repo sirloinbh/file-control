@@ -456,3 +456,46 @@ test('rm --force exits 1 from the command line and touches nothing (#314)', () =
   assert.match(rm.stderr, /rm does not use --force/);
   assert.ok(fs.existsSync(path.join(dir, 'x.txt')));
 });
+
+// ---- a partial failure (#472) ----
+
+// Runs the real command line. The user folder is a path that does not exist, so a temp folder below the real one is not refused as protected.
+function cli(args, env = {}) {
+  return spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', 'fctl.js'), ...args], { encoding: 'utf8', env: { ...process.env, USERPROFILE: path.join(path.parse(os.tmpdir()).root, 'fc-no-such-home'), HOME: path.join(path.parse(os.tmpdir()).root, 'fc-no-such-home'), ...env } });
+}
+
+test('a partial failure prints the report on standard output and one line on standard error (#472)', () => {
+  const dir = tempDir();
+  fs.writeFileSync(path.join(dir, 'x.txt'), 'x');
+  fc.zip(path.join(dir, 'good.zip'), [path.join(dir, 'x.txt')]);
+  fs.writeFileSync(path.join(dir, 'bad.zip'), 'not a zip');
+  const result = cli(['extract-all', dir]);
+  assert.strictEqual(result.status, 1);
+  assert.match(result.stdout, /good\.zip/);
+  assert.match(result.stdout, /Failed: bad\.zip/);
+  assert.strictEqual(result.stderr.split('\n').filter((line) => line.startsWith('Error: ')).join(), 'Error: 1 archive could not be processed. See the report.');
+  assert.doesNotMatch(result.stderr, /good\.zip/);
+});
+
+test('the warning about a journal that cannot be written is shown for a partial failure and for an error too (#472)', () => {
+  const dir = tempDir();
+  // A file where the journal folder should be makes the folder creation fail.
+  const blocker = path.join(tempDir(), 'blocker');
+  fs.writeFileSync(blocker, 'x');
+  const env = { FCTL_JOURNAL_DIR: path.join(blocker, 'journal') };
+  const p = (...parts) => path.join(dir, ...parts);
+  fs.writeFileSync(p('x.txt'), 'x');
+  fc.zip(p('good.zip'), [p('x.txt')]);
+  fs.writeFileSync(p('bad.zip'), 'not a zip');
+  const partial = cli(['extract-all', dir], env);
+  assert.strictEqual(partial.status, 1);
+  assert.match(partial.stdout, /Warning: could not write the change journal \(\w+\)\./);
+
+  // The second path is gone with the first, so the command ends with an error after a change.
+  fs.mkdirSync(p('sub'));
+  fs.writeFileSync(p('sub', 'a.txt'), 'a');
+  const thrown = cli(['rm', '--permanent', p('sub'), p('sub', 'a.txt')], env);
+  assert.strictEqual(thrown.status, 1);
+  assert.ok(!fs.existsSync(p('sub')));
+  assert.match(thrown.stderr, /Items already handled[\s\S]*Warning: could not write the change journal \(\w+\)\./);
+});

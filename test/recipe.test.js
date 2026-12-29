@@ -240,7 +240,7 @@ test('it stops at the first failure and says which steps did not run', () => {
   assert.match(output, /Error: /);
   assert.match(output, /Step 3\/3: normalize \(not run\)/);
   assert.match(output, /Stopped at the first failure: 1 of 3 steps finished\./);
-  assert.throws(() => run(['run', file, dir]), /Step 2\/3: find-low-quality/s);
+  assert.throws(() => run(['run', file, dir]), (err) => /^Step 2 of 3 \(find-low-quality\) failed: /.test(err.message) && /Step 2\/3: find-low-quality/.test(err.output));
   // A step that reports a failure (not an exception) stops the recipe too.
   const reported = runRecipe(recipeFile({ steps: ['flatten', 'normalize'] }), dir, {
     execute: (argv) => (argv[0] === 'flatten' ? { report: 'half done', failure: Object.assign(new Error('1 file failed'), { output: 'half done report' }) } : { report: '' }),
