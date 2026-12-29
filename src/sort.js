@@ -11,6 +11,7 @@ const journal = require('./journal');
 const { LEFTOVER, PROJECT_FILE, rejectRepository, rejectProjectAncestor, guardFolders, guardOf } = require('./guards');
 const { FOLDER_METADATA } = require('./flatten');
 const { listEntries } = require('./walk');
+const { DOWNLOAD_MARKER, markerFinder } = require('./downloadMarker');
 const { sidecarMoves } = require('./sidecar');
 const { plural } = require('./plural');
 
@@ -28,8 +29,19 @@ const KINDS = [
 ];
 const OTHER_FOLDER = 'Other';
 
-// Files that are not finished yet. Moving one would break the download or the program that is writing it, so they stay.
-const UNFINISHED = extensions('.crdownload .part .partial .download .opdownload .tmp .temp');
+// Temporary files a program may still be writing. The names of download tools are in src/downloadMarker.js (#469).
+const TEMP = extensions('.tmp .temp');
+
+// Why a file is not finished yet, or null. Moving one, or moving a file away from its marker, would break the download or the program that is writing it, so they stay.
+function unfinishedReason(file, findMarker) {
+  const name = path.basename(file);
+  if (DOWNLOAD_MARKER.test(name) || TEMP.has(ext(name))) return 'Left in place because it looks like an unfinished download.';
+  const found = findMarker(file);
+  if (found === null) return null;
+  if (found.folder !== undefined) return `Left in place because it is inside the download tool's marker folder (${found.folder}) and may still be downloading.`;
+  if (found.error !== undefined) return `Left in place because the folder could not be read to check for the download tool's marker file. (${found.error})`;
+  return `Left in place because the download tool's marker file (${found.marker}) is next to it and it may still be downloading.`;
+}
 
 function kindFolder(name) {
   const e = ext(name);
@@ -116,8 +128,14 @@ function planSortWith(dir, rule, { recursive = false } = {}) {
   const guarded = recursive ? guardFolders(target, entries) : new Map();
   const reported = new Set();
   const owned = ownedSidecars(entries, guarded);
+  const findMarker = markerFinder();
   // It plans one file and returns what became of it: 'moved', 'stay', 'ignored' or 'skipped'. video is the path of the video the file is a sidecar of, when the rule does not concern that video.
   const place = (entry, name, video) => {
+    const unfinished = unfinishedReason(entry.path, findMarker);
+    if (unfinished !== null) {
+      skipped.push({ path: entry.path, reason: unfinished });
+      return 'skipped';
+    }
     try {
       const from = access.read(entry.path);
       const stat = fs.lstatSync(from);
@@ -157,7 +175,13 @@ function planSortWith(dir, rule, { recursive = false } = {}) {
       // The sidecars of a video move to the same folder with it. A clash on any of them leaves the whole group in place.
       const group = [{ from, to, folder: decision.folder, name, ...(decision.note === undefined ? {} : { note: decision.note }) }];
       const clash = [];
-      for (const move of sidecarMoves(from, to)) {
+      const sidecarsToMove = sidecarMoves(from, to);
+      const downloading = sidecarsToMove.find((move) => unfinishedReason(move.from, findMarker) !== null);
+      if (downloading !== undefined) {
+        skipped.push({ path: entry.path, reason: `Left in place because its sidecar file ${path.basename(downloading.from)} may still be downloading.` });
+        return 'skipped';
+      }
+      for (const move of sidecarsToMove) {
         const sidecarName = path.basename(move.to);
         const sidecarRelative = path.join(...folders, sidecarName);
         const sidecarTo = access.write(sidecarRelative);
@@ -202,10 +226,6 @@ function planSortWith(dir, rule, { recursive = false } = {}) {
     if (FOLDER_METADATA.test(name)) continue;
     if (LEFTOVER.test(name)) {
       skipped.push({ path: entry.path, reason: 'Left in place because it is a leftover of a failed move and must stay where the message said.' });
-      continue;
-    }
-    if (UNFINISHED.has(ext(name))) {
-      skipped.push({ path: entry.path, reason: 'Left in place because it looks like an unfinished download.' });
       continue;
     }
     fates.set(entry.path, place(entry, name));

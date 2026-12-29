@@ -424,3 +424,13 @@ test('the sidecar of a video that is junk stays and is listed (#470)', () => {
   assert.deepStrictEqual(plan.sort.moves, []);
   assert.deepStrictEqual(plan.sort.skipped.map((item) => [path.basename(item.path), item.reason]), [['movie.srt', 'Left with its video movie.mp4, which is on the junk list.']]);
 });
+
+test('a paused aria2 or qBittorrent download is neither sorted nor junk, however old it is (#469)', () => {
+  const dir = tempDir();
+  for (const name of ['big.mkv', 'big.mkv.aria2', 'other.mkv.!qB']) {
+    fs.writeFileSync(path.join(dir, name), 'part');
+  }
+  const plan = planClean(dir, { now: Date.now() + 90 * 24 * 60 * 60 * 1000 });
+  assert.deepStrictEqual([plan.sort.moves, plan.junk.junk], [[], []]);
+  assert.deepStrictEqual(plan.sort.skipped.map((item) => path.basename(item.path)).sort(), ['big.mkv', 'big.mkv.aria2', 'other.mkv.!qB']);
+});
