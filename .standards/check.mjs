@@ -120,6 +120,16 @@ export function checkComposeWarnings(text) {
   return warnings;
 }
 
+/** Warns when api, db or web in compose.yaml has no memory limit: one leak can then make the kernel stop another app on the shared server (#1830). */
+export function checkMemoryLimits(text) {
+  const missing = [];
+  for (const name of ['db', 'api', 'web']) {
+    const body = text.match(new RegExp(`^ {2}${name}:[ \\t]*\\r?\\n((?: {3,}.*(?:\\r?\\n|$)|[ \\t]*\\r?\\n)*)`, 'm'))?.[1];
+    if (body !== undefined && !(/^ {4}mem_limit:/m.test(body) && /^ {4}memswap_limit:/m.test(body))) missing.push(name);
+  }
+  return missing.length ? [`compose.yaml: no memory limit (mem_limit and memswap_limit) for ${missing.join(', ')}. The sizes are in docs/conventions/containers.md in project-standards (#1830).`] : [];
+}
+
 /**
  * Managed helpers that a repo-owned file must use (#906). Sync updates the managed file, but the repo-owned file
  * that calls it does not change, so a helper can sit unused for weeks (#866 added `listenHost`, and 5 of 8 apps still
@@ -364,6 +374,14 @@ export function rangeVersions(pkg) {
     Object.entries(pkg[section] ?? {}).filter(([, v]) => /^[\^~]/.test(v)).map(([name, v]) => `${section}.${name} ${v}`));
 }
 
+/** The language of the page must be the one of its text, or a screen reader reads it with the wrong voice (#1804). */
+export function pageLanguageProblem(html, korean) {
+  const want = korean ? 'ko' : 'en';
+  // Prettier puts the tag at the start of a line, so one inside a comment is not taken for it.
+  const lang = /^<html\b[^>]*\blang=["']?([\w-]+)/im.exec(html)?.[1];
+  return lang === want ? null : `<html> has ${lang ? `lang="${lang}"` : 'no lang'}, but the screen text is ${korean ? 'Korean (features.koreanUi)' : 'English'}: use <html lang="${want}">`;
+}
+
 /** Returns { problems: [{ group, path, message }], warnings: [string], manifest }. */
 export function runCheck(root) {
   const read = (rel) => {
@@ -413,10 +431,14 @@ export function runCheck(root) {
   for (const message of checkMinFontSize(frontend.map((file) => ({ file, text: /\.(tsx|ts|css)$/.test(file) ? read(file) ?? '' : '' })))) problems.push({ group: 'text size', path: 'frontend/src', message });
   // An app that opts in to Korean screen text (features.koreanUi, #1578) skips this group.
   if (!manifest.registry?.koreanUi) for (const message of checkKoreanScreenText(frontend.map((file) => ({ file, text: SCREEN_TEXT_FILE.test(file) ? read(file) ?? '' : '' })))) problems.push({ group: 'screen text', path: 'frontend/src', message });
+  const page = read('frontend/index.html');
+  const pageProblem = page === null || manifest.profile !== 'app' ? null : pageLanguageProblem(page, manifest.registry?.koreanUi === true);
+  if (pageProblem) problems.push({ group: 'page language', path: 'frontend/index.html', message: pageProblem });
   const compose = read('compose.yaml');
   if (compose !== null && (manifest.files['frontend/Dockerfile'] || manifest.files['backend/Dockerfile'])) {
     for (const message of checkComposeSecrets(compose)) problems.push({ group: 'build secret', path: 'compose.yaml', message });
   }
+  if (compose !== null && ['app', 'service'].includes(manifest.profile)) warnings.push(...checkMemoryLimits(compose));
   if (compose !== null && manifest.profile === 'app') {
     let scripts = {};
     try {
