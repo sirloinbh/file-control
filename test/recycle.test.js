@@ -283,7 +283,7 @@ test('rm은 앞 대상이 뒤 대상을 품어 이미 지웠으면 예전처럼 
   fs.mkdirSync(path.join(dir, 'a'));
   fs.writeFileSync(path.join(dir, 'a', 'b.txt'), 'b');
   const { fresh } = fakeRecycle(t, () => undefined);
-  assert.throws(() => fresh.remove([path.join(dir, 'a'), path.join(dir, 'a', 'b.txt')]), { message: `Path does not exist: ${path.join(dir, 'a', 'b.txt')}` });
+  assert.throws(() => fresh.remove([path.join(dir, 'a'), path.join(dir, 'a', 'b.txt')]), { message: `Path does not exist: ${path.join(dir, 'a', 'b.txt')}\nItems already handled:\nMove to the Recycle Bin: ${path.join(dir, 'a')}` });
   assert.ok(!fs.existsSync(path.join(dir, 'a')));
   // The preview reports that they overlap.
   fs.mkdirSync(path.join(dir, 'c'));
