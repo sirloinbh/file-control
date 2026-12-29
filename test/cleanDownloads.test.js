@@ -415,3 +415,12 @@ test('a sidecar that is junk goes to the Recycle Bin once, and one that is junk 
   cleanDownloads(second, { confirm: held.code });
   assert.deepStrictEqual(names(second), ['Archives', 'Archives/other.zip', 'movie.jpg', 'movie.mp4', 'movie.srt']);
 });
+
+test('the sidecar of a video that is junk stays and is listed (#470)', () => {
+  const dir = tempDir();
+  fs.writeFileSync(path.join(dir, 'movie.mp4'), '');
+  fs.writeFileSync(path.join(dir, 'movie.srt'), 'text');
+  const plan = planClean(dir, {});
+  assert.deepStrictEqual(plan.sort.moves, []);
+  assert.deepStrictEqual(plan.sort.skipped.map((item) => [path.basename(item.path), item.reason]), [['movie.srt', 'Left with its video movie.mp4, which is on the junk list.']]);
+});

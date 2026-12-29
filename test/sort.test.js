@@ -287,3 +287,16 @@ test('a recursive sort leaves a portable program and a hidden folder whole, and 
   ]);
   for (const name of ['App/tool.exe', 'App/lib.dll', 'App/data.bin', 'App/res/icon.png', 'secret/b.mp4', 'Videos/a.mp4', 'Installers/setup.exe', 'Other/loose.dll']) assert.ok(fs.existsSync(path.join(dir, name)), name);
 });
+
+// ---- no file is missing from the report (#470) ----
+
+test('the sidecars of a video that stays are counted or listed (#470)', () => {
+  const dir = tempDir();
+  make(dir, ['Videos/a.mp4', 'Videos/a.srt', 'b.mp4', 'b.srt', 'Videos/b.srt']);
+  const result = sortBy(dir, { by: 'kind', recursive: true });
+  // Videos/a.mp4 with its a.srt is in place. Videos/b.srt has no video next to it, so it goes by its own kind.
+  assert.strictEqual(result.stay, 2);
+  assert.match(formatSort(result), /Skipped: b\.mp4 \(Left in place because .*b\.srt already exists/);
+  assert.match(formatSort(result), /Skipped: b\.srt \(Left with its video b\.mp4\.\)/);
+  assert.strictEqual(result.moved.length + result.skipped.length + result.stay, 5);
+});
