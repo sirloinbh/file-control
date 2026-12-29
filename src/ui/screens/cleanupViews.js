@@ -177,12 +177,16 @@ function removeView(outcome) {
   // A planned file that is neither removed nor failed was not attempted. It stays in the table instead of disappearing (#309).
   const notAttempted = r.confirmed ? r.removals.filter((item) => !removedPaths.has(item.path) && !failedPaths.has(item.path)) : [];
   const doneLabel = r.confirmed ? 'Sent to Recycle Bin' : 'To delete';
+  // The subtitle and sidecar files that go with the videos are named too, like in the CLI report (#480). The reason says which video each one belongs to.
+  const sidecars = (r.confirmed ? r.removedSidecars : r.sidecars) ?? [];
   const rows = [
     ...listed.map((item) => [rel(item.path), badge(r.confirmed ? 'done' : 'warning', doneLabel), ...describe(item), setLabel(item)]),
+    ...sidecars.map((item) => [rel(item.path), badge(r.confirmed ? 'done' : 'warning', doneLabel), size(item.size), item.reason, '']),
     ...r.failed.map((item) => [rel(item.path), badge('failed'), '', item.reason, setLabel(item)]),
     ...notAttempted.map((item) => [rel(item.path), badge('skipped', 'Not attempted'), ...describe(item), setLabel(item)]),
     // Kept files show their reason (size that would be deleted permanently, Recycle Bin settings, just changed, and so on).
     ...r.kept.map((item) => [rel(item.path), badge('kept'), item.file ? describe(item.file)[0] : '', item.reason, setLabel(item)]),
+    ...(r.sidecarKept ?? []).map((item) => [rel(item.path), badge('kept'), '', item.reason, '']),
   ];
   const columns = [{ label: 'File', width: '30%' }, { label: 'Role', width: '13%' }, { label: 'Details', width: '20%' }, { label: 'Reason' }];
   if (duplicates) columns.push({ label: 'Group', width: '20%' });

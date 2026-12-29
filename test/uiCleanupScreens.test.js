@@ -327,14 +327,20 @@ test('a network or device path is refused as a cleanup target (#329)', () => {
 
 // ---- sidecar counts (#424) ----
 
-test('remove-broken: the web screen shows the same sidecar counts as the CLI summary (#424)', () => {
+test('remove-broken: the web screen names the sidecars and shows the same counts as the CLI summary (#424, #480)', () => {
   const dir = tempDir();
   make(dir, { 'bad.mp4': BROKEN, 'bad.srt': 'subtitle', 'bad.jpg': 'thumb', 'good.txt': 'fine text' });
   const argv = spec('remove-broken').toArgv({ target: dir });
   const preview = runJob(argv, { mode: 'preview' });
   assert.match(preview.body, /Check the 1 file and 2 sidecar files below/);
+  const rowOf = (body, name) => body.match(/<tr>.*?<\/tr>/gs).find((row) => row.includes(`<td>${name}</td>`));
+  for (const name of ['bad.srt', 'bad.jpg']) {
+    assert.match(rowOf(preview.body, name), /To delete/);
+    assert.match(rowOf(preview.body, name), /Subtitle or sidecar file of bad\.mp4/);
+  }
   const done = runJob(argv, { mode: 'run', expect: preview.outcome.fingerprint });
   assert.match(done.body, /Sent 1 file to the Recycle Bin and 2 sidecar files\./);
+  for (const name of ['bad.srt', 'bad.jpg']) assert.match(rowOf(done.body, name), /Sent to Recycle Bin/);
   const cli = formatRemoveBroken(done.outcome.result).split('\n').find((line) => line.startsWith('Recycle Bin'));
   assert.match(cli, /^Recycle Bin 1, sidecars 2, failed 0, /);
 });
@@ -349,4 +355,14 @@ test('a run where only a sidecar fails is reported as a sidecar failure on the w
   assert.match(body, /Sent 1 file to the Recycle Bin\. 1 failed \(0 videos, 1 sidecar file\)\./);
   assert.strictEqual(failedCount(result), 'failed 0, sidecars failed 1');
   assert.strictEqual(failedCount({ failed: [{ path: 'a.mp4', reason: 'x' }] }), 'failed 1');
+});
+
+test('a kept sidecar is named with its reason (#480)', () => {
+  const result = {
+    target: 'D:\\v', confirmed: false, mismatch: false, removals: [{ path: 'D:\\v\\a.mp4' }], removed: [], sidecars: [],
+    sidecarKept: [{ path: 'D:\\v\\a.srt', of: 'D:\\v\\a.mp4', reason: 'Kept because it changed just now.' }],
+    failed: [], kept: [], undetermined: [], skipped: [], suspect: [], conflicts: [], criteria: null, log: null, code: 'x', counts: {},
+  };
+  const body = String(cleanup.views['remove-broken']({ command: 'remove-broken', result }));
+  assert.match(body, /a\.srt<\/td>.*Kept because it changed just now\./s);
 });
