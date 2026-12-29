@@ -283,7 +283,7 @@ function reverse(step, view, crossMove = false) {
     case 'restore':
       return irreversible(`${step.path} was restored from the Recycle Bin by an undo; delete it again by hand if you do not want it`);
     case 'delete':
-      return irreversible(`${step.path} was deleted permanently and cannot be restored`);
+      return irreversible(`${step.path} was ${step.partial ? 'partly ' : ''}deleted permanently and cannot be restored`);
     default:
       return mismatch(`Unknown step in the journal: ${step.op} (seq ${step.seq})`);
   }

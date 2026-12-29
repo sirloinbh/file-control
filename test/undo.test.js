@@ -519,3 +519,64 @@ test('a removal record with a network path is neither looked at nor followed (#4
   assert.match(run('undo', '--list').report, /1 more removed/);
   assert.match(run('undo', `--run=${id}`).report, /\[mismatch\].*not a full local path/);
 });
+
+// fs.cpSync that copies a.txt of a folder and then fails, as with a locked or full destination.
+function failingCopy(t) {
+  const cpSync = fs.cpSync;
+  t.mock.method(fs, 'cpSync', (from, to, options) => {
+    if (path.basename(from) !== 'bad') return cpSync(from, to, options);
+    fs.mkdirSync(to, { recursive: true });
+    fs.copyFileSync(path.join(from, 'a.txt'), path.join(to, 'a.txt'));
+    throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+  });
+}
+
+const lastSteps = (command) => journal.readJournal(listRuns().find((r) => r.command === command).file).steps.map((s) => [s.op, path.basename(s.to ?? s.path), s.existed, s.partial]);
+
+test('cp that fails midway lists what was copied and leaves no incomplete new destination (#466)', (t) => {
+  const dir = setup();
+  make(dir, ['one.txt', 'bad/a.txt', 'bad/b.txt']);
+  fs.mkdirSync(path.join(dir, 'out'));
+  failingCopy(t);
+  assert.throws(() => run('cp', path.join(dir, 'one.txt'), path.join(dir, 'bad'), path.join(dir, 'out')), (err) => /locked\nItems already handled:\nCopy: .*one\.txt/.test(err.message));
+  assert.deepStrictEqual(tree(path.join(dir, 'out')), ['f one.txt']);
+  assert.deepStrictEqual(lastSteps('cp'), [['copy', 'one.txt', false, undefined]]);
+  // The folders that the copy made on the way go too.
+  assert.throws(() => run('cp', path.join(dir, 'bad'), path.join(dir, 'x', 'y', 'z')), /locked/);
+  assert.ok(!fs.existsSync(path.join(dir, 'x')));
+});
+
+test('cp that fails while it merges says that files may be replaced and journals a partial step (#466)', (t) => {
+  const dir = setup();
+  make(dir, ['bad/a.txt', 'bad/b.txt', 'out/bad/a.txt', 'out/bad/keep.txt']);
+  failingCopy(t);
+  assert.throws(() => run('cp', '--force', path.join(dir, 'bad'), path.join(dir, 'out')), /Could not copy all of .*EBUSY.*may already be added or replaced/);
+  assert.ok(fs.existsSync(path.join(dir, 'out', 'bad', 'keep.txt')));
+  assert.deepStrictEqual(lastSteps('cp'), [['copy', 'bad', true, true]]);
+  assert.match(run('undo').report, /\[irreversible\].*earlier content cannot be restored/);
+});
+
+test('rm that fails midway lists what was removed, and a partly deleted folder is journaled as partial (#466)', (t) => {
+  const dir = setup();
+  make(dir, ['a.txt', 'b.txt', 'c.txt', 'folder/x.txt', 'folder/y.txt']);
+  const rmSync = fs.rmSync;
+  t.mock.method(fs, 'rmSync', (p, options) => {
+    if (p === path.join(dir, 'folder')) rmSync(path.join(p, 'x.txt'));
+    if (p === path.join(dir, 'folder') || p === path.join(dir, 'b.txt')) throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+    return rmSync(p, options);
+  });
+  const all = ['a.txt', 'b.txt', 'c.txt'].map((name) => path.join(dir, name));
+  assert.throws(() => run('rm', '--permanent', ...all), (err) => /locked\nItems already handled:\nDelete permanently: .*a\.txt$/.test(err.message));
+  assert.deepStrictEqual(lastSteps('rm'), [['delete', 'a.txt', undefined, undefined]]);
+  assert.throws(() => run('rm', '--permanent', path.join(dir, 'c.txt'), path.join(dir, 'folder')), /Could not fully delete .*folder \(EBUSY\)[^]*Items already handled:\nDelete permanently: .*c\.txt$/);
+  assert.match(run('undo').report, /folder was partly deleted permanently/);
+  assert.ok(fs.existsSync(path.join(dir, 'folder', 'y.txt')));
+});
+
+test('rm to the Recycle Bin that fails on a later item lists the earlier ones (#466)', () => {
+  const dir = setup();
+  make(dir, ['a.txt', 'b.txt']);
+  // b.txt is gone when its turn comes: it was named twice.
+  assert.throws(() => run('rm', path.join(dir, 'a.txt'), path.join(dir, 'b.txt'), path.join(dir, 'b.txt')), (err) => /does not exist: .*b\.txt\nItems already handled:\nMove to the Recycle Bin: .*a\.txt\nMove to the Recycle Bin: .*b\.txt$/.test(err.message));
+  assert.ok(bin.has(path.join(dir, 'a.txt')) && bin.has(path.join(dir, 'b.txt')));
+});

@@ -202,6 +202,20 @@ function entryKey(p) {
   return realKey(full);
 }
 
+// Runs the items of one command in order and returns their lines. The earlier items were already handled when a later one fails, so the error lists them (#466).
+function performEach(items, dryRun, action) {
+  const done = [];
+  for (const item of items) {
+    try {
+      done.push(action(item));
+    } catch (err) {
+      if (dryRun || done.length === 0) throw err;
+      throw new FcError(`${err.message}\nItems already handled:\n${done.join('\n')}`);
+    }
+  }
+  return done;
+}
+
 module.exports = {
   FcError,
   config,
@@ -220,6 +234,7 @@ module.exports = {
   overwriteNote,
   pathKey,
   perform,
+  performEach,
   realKey,
   rejectBareDeviceArgs,
   rejectHardLinkedWrite,
