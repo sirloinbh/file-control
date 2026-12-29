@@ -291,7 +291,7 @@ test('mv --force는 다른 드라이브 복사 뒤 원본 정리가 실패하면
     if (target === p('src.txt')) throw Object.assign(new Error('locked'), { code: 'EBUSY' });
     return rm(target, options);
   });
-  assert.throws(() => fc.move([p('src.txt')], p('target.txt'), { force: true }), /previous destination is/);
+  assert.throws(() => fc.move([p('src.txt')], p('target.txt'), { force: true }), /target\.txt is a complete copy.*src\.txt \(EBUSY\).*previous destination is/);
   assert.strictEqual(fc.readFile(p('target.txt')), 'new');
   const aside = fs.readdirSync(dir).find((name) => name.includes('.fctl-old-'));
   assert.strictEqual(fc.readFile(p(aside)), 'old');

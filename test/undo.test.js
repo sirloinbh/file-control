@@ -374,3 +374,37 @@ test('undo of a cross-drive move says what is left when the other drive cannot b
   assert.match(run('undo').report, /Move back: .*one.a\.txt is complete, but .*two.a\.txt could not be fully deleted \(EBUSY\)/);
   assert.strictEqual(fs.readFileSync(path.join(one, 'a.txt'), 'utf8'), 'a.txt');
 });
+
+test('a cross-drive move that cannot fully delete the source names the complete copy, and undo keeps it (#463)', (t) => {
+  const dir = setup();
+  const [one, two] = twoDrives(t, dir);
+  make(one, ['Photos/a.jpg', 'Photos/locked.jpg']);
+  // The first file is deleted, then a locked one stops the deletion.
+  const rmSync = fs.rmSync;
+  const locked = t.mock.method(fs, 'rmSync', (p, options) => {
+    if (p !== path.join(one, 'Photos')) return rmSync(p, options);
+    rmSync(path.join(p, 'a.jpg'));
+    throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+  });
+  assert.throws(() => run('mv', path.join(one, 'Photos'), two), (err) => {
+    assert.match(err.message, /two.Photos is a complete copy, but the source could not be fully deleted: .*one.Photos \(EBUSY\)/);
+    assert.match(err.message, /Keep .*two.Photos/);
+    return true;
+  });
+  locked.mock.restore();
+  const mv = listRuns().find((r) => r.command === 'mv');
+  assert.strictEqual(mv.status, 'failed');
+  assert.deepStrictEqual(journal.readJournal(mv.file).steps.map((step) => [step.op, step.partial]), [['copy', undefined], ['delete', true]]);
+
+  const after = tree(dir);
+  const outcome = run('undo');
+  assert.ok(outcome.failure);
+  assert.match(outcome.report, /\[mismatch\].*was not fully deleted.*only complete copy/);
+  assert.deepStrictEqual(tree(dir), after);
+  assert.strictEqual(bin.size, 0);
+
+  // Once the rest of the source is gone, the same undo moves the complete copy back.
+  fs.rmSync(path.join(one, 'Photos'), { recursive: true });
+  assert.strictEqual(run('undo').failure, undefined);
+  assert.deepStrictEqual(tree(dir), ['d one', 'd one/Photos', 'd two', 'f one/Photos/a.jpg', 'f one/Photos/locked.jpg']);
+});
