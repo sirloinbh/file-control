@@ -119,3 +119,11 @@ test('organizeResultView accepts only folder cleanup commands (#257)', () => {
   assert.deepStrictEqual(ORGANIZE_COMMANDS, ['flatten', 'collapse', 'normalize', 'product-number']);
   assert.throws(() => organizeResultView('rm', {}), /Not a folder cleanup command/);
 });
+
+test('the sidecars that are renamed with a video are named under it (#480)', () => {
+  const sidecars = [{ from: 'D:\\t\\movie.ko.srt', to: 'D:\\t\\ABC-123 movie.ko.srt' }];
+  const base = { target: 'D:\\t', dryRun: true, conflicts: [], skipped: [], failed: [] };
+  const normalize = organizeResultView('normalize', overJson({ ...base, inferred: [], renamed: [{ from: 'D:\\t\\movie.mp4', name: 'ABC-123 movie.mp4', sidecars }] })).text;
+  const product = organizeResultView('product-number', overJson({ ...base, already: [], notFound: [], renamed: [{ from: 'D:\\t\\movie.mp4', name: 'ABC-123 movie.mp4', source: 'title', note: null, sidecars }] })).text;
+  for (const body of [normalize, product]) assert.ok(body.includes('and its sidecar: movie.ko.srt -&gt; ABC-123 movie.ko.srt'), body);
+});

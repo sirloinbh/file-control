@@ -35,11 +35,11 @@ function reasonTable(target, items, label = 'Path') {
   return table([{ label, width: '45%' }, { label: 'Reason' }], items.map((item) => [relativeTo(target, item.path ?? item.from), item.reason]));
 }
 
-// The table of names that will change. rows: [{ from, name, notes? }]. It shows the original path and the new name (changed part marked) side by side.
+// The table of names that will change. rows: [{ from, name, notes?, sidecars? }]. The sidecar files that are renamed with a video are named under it (#480). It shows the original path and the new name (changed part marked) side by side.
 function renameTable(target, rows, { status = 'moved' } = {}) {
   return table([{ label: 'Original path', width: '45%' }, { label: 'New name' }], rows.map((row) => [
     relativeTo(target, row.from),
-    html`${highlightChange(path.basename(row.from), row.name)}${(row.notes ?? []).map((note) => html` ${badge(note.status ?? status, note.text)}`)}`,
+    html`${highlightChange(path.basename(row.from), row.name)}${(row.notes ?? []).map((note) => html` ${badge(note.status ?? status, note.text)}`)}${(row.sidecars ?? []).map((move) => html`<br><span class="muted">and its sidecar: ${path.basename(move.from)} -&gt; ${path.basename(move.to)}</span>`)}`,
   ]));
 }
 
@@ -112,6 +112,7 @@ function productNumberView(result) {
   const renamed = result.renamed.map((item) => ({
     from: item.from,
     name: item.name,
+    sidecars: item.sidecars,
     notes: [{ text: `Found in the ${SOURCE_NAMES[item.source] ?? item.source}`, status: 'done' }, item.note && { text: `Could not read metadata: ${item.note}`, status: 'warning' }].filter(Boolean),
   }));
   return html`${resultHead(result)}${summaryCards([
