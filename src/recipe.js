@@ -17,14 +17,12 @@
 
 const fs = require('node:fs');
 const { FcError } = require('./commands');
-const { COMMANDS, VALUE_FLAGS, misplacedFlagMessage } = require('./commandTable');
+const { COMMANDS, VALUE_FLAGS, SWITCHES, misplacedFlagMessage } = require('./commandTable');
 const { plural } = require('./plural');
 
 const MAX_RECIPE_BYTES = 1024 * 1024;
 const MAX_STEPS = 50;
-// Options without a value that a step may carry. Options with a value are VALUE_FLAGS.
-const SWITCHES = new Set(['include-lowercase', 'recursive']);
-// Never set by a recipe: run decides --dry-run, and the rest would let a recipe delete or overwrite without a person looking at the list.
+// Never set by a recipe, whatever the command table allows on the command: run decides --dry-run, and the rest would let a recipe delete or overwrite without a person looking at the list.
 const FORBIDDEN = new Set(['yes', 'force', 'permanent', 'dry-run', 'help', 'remove-archives']);
 
 const STEP_COMMANDS = new Set(COMMANDS.filter((command) => command.kind === 'whole' && command.name !== 'run').map((command) => command.name));
@@ -165,4 +163,4 @@ function formatRecipe(result) {
   return lines.join('\n');
 }
 
-module.exports = { validateRecipe, loadRecipe, runRecipe, formatRecipe, STEP_COMMANDS };
+module.exports = { FORBIDDEN, validateRecipe, loadRecipe, runRecipe, formatRecipe, STEP_COMMANDS };

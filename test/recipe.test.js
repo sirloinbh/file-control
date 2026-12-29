@@ -44,7 +44,7 @@ const HOUR = 60 * 60 * 1000;
 const realNow = Date.now;
 test.mock.method(Date, 'now', () => realNow() + HOUR);
 
-const { runRecipe, formatRecipe, validateRecipe, loadRecipe } = require('../src/recipe');
+const { FORBIDDEN, runRecipe, formatRecipe, validateRecipe, loadRecipe } = require('../src/recipe');
 const { execute } = require('../src/execute');
 const { run } = require('../bin/fctl');
 
@@ -283,4 +283,26 @@ test('each step is journaled as part of one run', () => {
   });
   execute(['run', recipeFile({ steps: ['flatten', 'normalize'] }), dir]);
   assert.deepStrictEqual(begins, ['run', 'flatten', 'normalize']);
+});
+
+test('every option the command table allows on a step command can be used in a recipe, except the forbidden ones (#473)', () => {
+  const { COMMANDS, VALUE_FLAGS, optionsOf } = require('../src/commandTable');
+  let checked = 0;
+  for (const command of COMMANDS.filter((entry) => entry.kind === 'whole' && entry.name !== 'run')) {
+    for (const option of optionsOf(command).filter((name) => !FORBIDDEN.has(name))) {
+      const text = VALUE_FLAGS.has(option) ? `--${option}=x` : `--${option}`;
+      assert.deepStrictEqual(validateRecipe({ steps: [{ command: command.name, options: [text] }] }).steps[0].options, [text], `${command.name} ${text}`);
+      checked++;
+    }
+  }
+  assert.ok(checked > 10);
+  assert.ok(optionsOf(COMMANDS.find((entry) => entry.name === 'rename-pattern')).includes('date-prefix'));
+});
+
+test('a recipe step with rename-pattern --date-prefix runs (#473)', () => {
+  const dir = tempDir();
+  make(dir, { 'a.txt': 'x' });
+  fs.utimesSync(path.join(dir, 'a.txt'), new Date(2024, 0, 5, 12), new Date(2024, 0, 5, 12));
+  execute(['run', recipeFile({ steps: [{ command: 'rename-pattern', options: ['--date-prefix'] }] }), dir]);
+  assert.ok(fs.existsSync(path.join(dir, '2024-01-05 a.txt')));
 });

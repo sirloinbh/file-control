@@ -28,10 +28,10 @@ const { downloadsFolder, cleanDownloads, formatClean } = require('./cleanDownloa
 const { sortDocs } = require('./sortDocs');
 const { sortPhotos } = require('./sortPhotos');
 
-const { COMMANDS, VALUE_FLAGS, FIND_FLAGS, DU_FLAGS, misplacedFlagMessage } = require('./commandTable');
+const { COMMANDS, VALUE_FLAGS, SWITCHES, FIND_FLAGS, DU_FLAGS, misplacedFlagMessage } = require('./commandTable');
 const journal = require('./journal');
 
-const KNOWN_FLAGS = new Set(['force', 'permanent', 'dry-run', 'help', 'remove-archives', 'include-lowercase', 'yes', 'min-height', 'min-bitrate', 'by', 'recursive', 'larger', 'smaller', 'older', 'newer', 'ext', 'name', 'sort', 'depth', 'top', 'list', 'run', 'no-sidecars', 'target', 'replace', 'number', 'case', 'date-prefix']);
+const KNOWN_FLAGS = new Set([...VALUE_FLAGS, ...SWITCHES]);
 
 function parse(argv) {
   const flags = new Set();
