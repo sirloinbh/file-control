@@ -1,5 +1,5 @@
 {
-  "centralSha": "76a33a7908df7bd128d1f86526e56deb86199c21",
+  "centralSha": "8a7ef6bd96b603e5a23da8d7bb4269a15bd54bd0",
   "profile": "utility",
   "project": null,
   "files": {
@@ -110,13 +110,18 @@
     },
     ".standards/check.mjs": {
       "mode": "full",
-      "sha256": "2419ac455d8db62d8cc33dd9b8a2e19f19619a3fb4f448c7d8651845d811a20b",
+      "sha256": "83853dfcd3d0ef560b3ee6d54591a81fe85543a508e4e75a0c2844cf4f6f88d1",
       "source": "scripts/standards-check.mjs"
     },
     ".standards/ioc-scan.mjs": {
       "mode": "full",
       "sha256": "41549001c629ee094d306f236be2995f3beb8e8c79498bd1cd4ab25513125aca",
       "source": "scripts/ioc-scan.mjs"
+    },
+    ".standards/lib/body-limits.mjs": {
+      "mode": "full",
+      "sha256": "389c5f8bee24c950c96dec92e55f9e8e54e6c063df55bbada233c912de9289ee",
+      "source": "scripts/lib/body-limits.mjs"
     },
     ".standards/lib/env-tags.mjs": {
       "mode": "full",

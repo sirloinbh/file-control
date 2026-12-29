@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkBodyLimits } from './lib/body-limits.mjs';
 import { bareEnvLines, parseEnvExample, ssmProblems, ssmServiceWarnings } from './lib/env-tags.mjs';
 import { checkManifest, MANIFEST_PATH } from './lib/manifest.mjs';
 import { checkKoreanScreenText, checkMinFontSize, SCREEN_TEXT_FILE } from './lib/screen-checks.mjs';
@@ -400,6 +401,12 @@ export function runCheck(root) {
   warnings.push(...checkApi(backend));
   warnings.push(...checkAdoption(backend, manifest.files));
   warnings.push(...checkZodArrays(backend));
+  const nginxConf = read('frontend/nginx.conf');
+  if (nginxConf !== null) {
+    const limits = checkBodyLimits(backend, nginxConf);
+    for (const message of limits.problems) problems.push({ group: 'body limit', path: 'backend/src', message });
+    warnings.push(...limits.warnings);
+  }
   const frontend = frontendFiles(root);
   warnings.push(...checkFileNames(frontend));
   // A warning at first (#1127); a problem since every app was clean on 2026-11-27 (#1135).
