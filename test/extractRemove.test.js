@@ -809,7 +809,7 @@ test('--remove-archives 옵션은 extract-all에서만 받고 지우지 못하�
   onRecycle = () => {
     throw Object.assign(new Error('recycle'), { status: 1 });
   };
-  assert.throws(() => run(['extract-all', dir, '--remove-archives']), (err) => err instanceof FcError && /Failed: a\.zip/.test(err.message));
+  assert.throws(() => run(['extract-all', dir, '--remove-archives']), (err) => err instanceof FcError && /^1 archive could not be processed\./.test(err.message) && /Failed: a\.zip/.test(err.output));
   onRecycle = () => {};
   assert.deepStrictEqual(tree(dir), ['a.zip', 'a/x.txt']);
 });

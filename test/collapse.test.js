@@ -455,7 +455,7 @@ test('collapse 명령은 결과를 보여 주고 실패가 있으면 오류로 �
   const mock = t.mock.method(fs, 'renameSync', () => {
     throw Object.assign(new Error('busy'), { code: 'EBUSY' });
   });
-  assert.throws(() => run(['collapse', dir]), (err) => err instanceof FcError && /Failed: a /.test(err.message));
+  assert.throws(() => run(['collapse', dir]), (err) => err instanceof FcError && /^1 folder chain could not be processed\./.test(err.message) && /Failed: a /.test(err.output));
   mock.mock.restore();
   assert.match(run(['collapse', dir]), /Collapse: a[\\/]b -> a\nCollapse 1, skipped 0, failed 0/);
   assert.deepStrictEqual(tree(dir), ['a/f.txt']);

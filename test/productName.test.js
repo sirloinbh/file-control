@@ -463,7 +463,7 @@ test('product-number 명령은 결과를 보여 주고 실패가 있으면 오�
   assert.match(run(['product-number', dir, '--dry-run']), /\[Preview\] Rename 1, already present 0, not found 1/);
   assert.deepStrictEqual(tree(dir), ['ABC-123/a.mp4', 'b.avi']);
   const locked = lockSource(t, path.join(dir, 'ABC-123', 'a.mp4'));
-  assert.throws(() => run(['product-number', dir]), (err) => err instanceof FcError && /Failed: .*EBUSY/.test(err.message));
+  assert.throws(() => run(['product-number', dir]), (err) => err instanceof FcError && /^1 file could not be processed\./.test(err.message) && /Failed: .*EBUSY/.test(err.output));
   locked.mock.restore();
   assert.match(run(['product-number', dir]), /Not found: b\.avi\nRename 1/);
   assert.deepStrictEqual(tree(dir), ['ABC-123/ABC-123 a.mp4', 'b.avi']);

@@ -142,17 +142,14 @@ ${runButton(jobs, spec.runLabel ?? 'Run')}
 </form>`;
 }
 
-// The failure notice text. For a partial failure (failure), the whole report is sometimes the message, so then it is written short so as not to overlap the report.
+// The notice above a result. A partial failure (failure) has a short message; the report is shown below it.
 function outcomeAlert(job) {
   if (job.status === 'error') {
     const detail = job.error && job.error.stderr ? `\n${String(job.error.stderr).trim()}` : '';
     return { kind: 'error', message: `Could not run: ${job.error ? job.error.message : 'unknown error'}${detail}` };
   }
-  const { failure, report } = job.outcome;
-  if (failure) {
-    const message = failure.message === report ? 'Some items could not be processed. Check the report below.' : failure.message;
-    return { kind: 'warning', message };
-  }
+  const { failure } = job.outcome;
+  if (failure) return { kind: 'warning', message: failure.message };
   return { kind: 'success', message: 'Done.' };
 }
 

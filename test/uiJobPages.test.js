@@ -113,8 +113,8 @@ test('결과 페이지는 진행 줄을 접어 보이고, 없는 작업은 404�
 });
 
 test('결과 페이지: 일부 실패는 경고, 실행 오류는 오류로 보이고, 명령별 화면과 이스케이프를 지킨다 (#253)', () => {
-  const partial = resultPage(clock, finished({ outcome: { command: 'flatten', report: '실패: <x>', failure: { name: 'FcError', message: '실패: <x>' } } }));
-  assert.match(partial, /alert-warning[^>]*>Some items could not be processed/);
+  const partial = resultPage(clock, finished({ outcome: { command: 'flatten', report: '실패: <x>', failure: { name: 'FcError', message: '1 file could not be moved. See the report.', output: '실패: <x>' } } }));
+  assert.match(partial, /alert-warning[^>]*>1 file could not be moved\. See the report\./);
   assert.match(partial, /<pre class="report">실패: &lt;x&gt;<\/pre>/);
   assert.match(partial, /fctl flatten D:\\a&lt;b&gt;/);
   assert.match(partial, /Elapsed 1m 5s/);

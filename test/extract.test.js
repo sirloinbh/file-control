@@ -464,7 +464,7 @@ test('extract-all 명령은 결과를 보여 주고 실패가 있으면 오류�
   assert.match(run(['extract-all', dir, '--dry-run']), /\[Preview\] Extract 1/);
   assert.match(run(['extract-all', dir]), /Extract: a\.zip -> a \(1 items\)\nExtract 1, skipped 0, failed 0/);
   fs.writeFileSync(path.join(dir, 'bad.zip'), 'not a zip');
-  assert.throws(() => run(['extract-all', dir]), (err) => err instanceof FcError && /Failed: bad\.zip/.test(err.message));
+  assert.throws(() => run(['extract-all', dir]), (err) => err instanceof FcError && /^1 archive could not be processed\./.test(err.message) && /Failed: bad\.zip/.test(err.output));
 });
 
 test('extract-all 명령은 잘못된 인자를 거부한다', () => {

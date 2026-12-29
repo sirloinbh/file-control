@@ -1227,7 +1227,7 @@ test('flatten은 휴지통 호출이 실패하면 스크립트 없이 짧은 사
   t.after(() => {
     onRecycle = () => {};
   });
-  assert.throws(() => run(['flatten', dir]), (err) => err instanceof FcError && /Move 1/.test(err.message) && /Could not send to the Recycle Bin/.test(err.message) && !/Add-Type/.test(err.message));
+  assert.throws(() => run(['flatten', dir]), (err) => err instanceof FcError && /^1 empty folder could not be removed\. See the report\.$/.test(err.message) && /Move 1/.test(err.output) && /Could not send to the Recycle Bin/.test(err.output) && !/Add-Type/.test(err.output));
   assert.strictEqual(fs.readFileSync(path.join(dir, 'x.txt'), 'utf8'), 'a/x.txt');
   assert.ok(fs.existsSync(path.join(dir, 'a')));
 });
@@ -1423,7 +1423,7 @@ test('fctl flatten은 일부가 실패하면 옮긴 내용까지 담아 오류�
   const dir = tempDir();
   make(dir, ['a/locked.txt', 'b/ok.txt']);
   lockSource(t, path.join(dir, 'a', 'locked.txt'));
-  assert.throws(() => run(['flatten', dir]), (err) => err instanceof FcError && /failed 1/.test(err.message) && /ok\.txt/.test(err.message));
+  assert.throws(() => run(['flatten', dir]), (err) => err instanceof FcError && /^1 file could not be moved\. See the report\.$/.test(err.message) && /failed 1/.test(err.output) && /ok\.txt/.test(err.output));
 });
 
 test('flatten은 보호 경로를 타겟으로 받지 않는다', (t) => {

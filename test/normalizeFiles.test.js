@@ -326,7 +326,7 @@ test('normalize 명령은 결과를 보여 주고 실패가 있으면 오류로 
     if (path.basename(p) === '[ABC-123].mp4') throw Object.assign(new Error('busy'), { code: 'EBUSY' });
     return unlinkSync(p);
   });
-  assert.throws(() => run(['normalize', dir]), (err) => err instanceof FcError && /Failed: .*EBUSY/.test(err.message));
+  assert.throws(() => run(['normalize', dir]), (err) => err instanceof FcError && /^1 file could not be processed\./.test(err.message) && /Failed: .*EBUSY/.test(err.output));
   assert.deepStrictEqual(tree(dir), ['[ABC-123].mp4', 'abc-456.mp4']);
   mock.mock.restore();
   assert.match(run(['normalize', dir, '--include-lowercase']), /Rename 2, lowercase words 0, conflicts 0, skipped 0, failed 0/);

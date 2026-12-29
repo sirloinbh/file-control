@@ -211,6 +211,8 @@ function journalEntry(argv) {
   };
 }
 
+const journalWarning = ({ error }) => `\nWarning: could not write the change journal (${error}).`;
+
 // It runs argv and returns the result.
 // - If help is wanted, { help: true }.
 // - Otherwise { command, result, report, failure }. result is the value the function returned as is, report is the text the CLI prints,
@@ -225,14 +227,33 @@ function execute(argv, options = {}) {
   try {
     outcome = executeCommand(argv, { ...options, base });
   } catch (err) {
-    journal.finish(run, err);
+    // What was changed before the error has no complete record then, so the error says so too (#472).
+    const written = journal.finish(run, err);
+    if (written?.error && err instanceof fc.FcError) err.message += journalWarning(written);
     throw err;
   }
   const written = journal.finish(run, outcome.failure);
   // The journal is a record, not the work, so a journal that could not be written is reported but does not turn a finished run into a failure.
-  if (written?.error && typeof outcome.report === 'string') outcome.report += `
-Warning: could not write the change journal (${written.error}).`;
+  if (written?.error) {
+    if (typeof outcome.report === 'string') outcome.report += journalWarning(written);
+    // The CLI prints the output of a failure, not the report.
+    if (outcome.failure?.output !== undefined) outcome.failure.output += journalWarning(written);
+    else if (outcome.failure) outcome.failure.message += journalWarning(written);
+  }
   return outcome;
+}
+
+// The short failure message of flatten: files that could not be moved, and emptied folders that could not be removed.
+function flattenFailure({ failed, keptFolders }) {
+  const parts = [failed.length > 0 && `${plural(failed.length, 'file')} could not be moved`, keptFolders.length > 0 && `${plural(keptFolders.length, 'empty folder')} could not be removed`].filter(Boolean);
+  return parts.length === 0 ? undefined : `${parts.join(', and ')}. See the report.`;
+}
+
+// The short failure message of run: the step that failed and why.
+function recipeFailure({ steps, failed }) {
+  if (!failed) return undefined;
+  const at = steps.findIndex((step) => step.status === 'failed');
+  return `Step ${at + 1} of ${steps.length} (${steps[at].command}) failed: ${steps[at].error}`;
 }
 
 function executeCommand(argv, { progress, readStdin = defaultReadStdin, base }) {
@@ -250,8 +271,9 @@ function executeCommand(argv, { progress, readStdin = defaultReadStdin, base }) 
   // The dry run of write, rename, mv, cp, zip and unzip sets info.overwrites when it would overwrite or replace something, so a screen reads the flag, not the words of the report (#361).
   const info = { overwrites: false };
   const done = (result, report = result, failure = undefined) => ({ command, result, report, failure, ...(info.overwrites ? { overwrites: true } : {}) });
-  // If part fails, it shows what was done and ends as a failure.
-  const failIf = (failed, result, report) => done(result, report, failed ? new fc.FcError(report) : undefined);
+  // If part fails, it ends as a failure with a short message, and output keeps the report, so the CLI prints what was done on standard output (#472).
+  const failWith = (message, result, report) => done(result, report, message === undefined ? undefined : Object.assign(new fc.FcError(message), { output: report }));
+  const failCount = (count, what) => (count > 0 ? `${plural(count, what)} could not be processed. See the report.` : undefined);
 
   switch (command) {
     case 'ls': {
@@ -301,53 +323,53 @@ function executeCommand(argv, { progress, readStdin = defaultReadStdin, base }) 
     case 'flatten': {
       checkWholeTarget(command, args, flags);
       const result = flatten(args[0], { dryRun, onProgress: progress });
-      return failIf(result.failed.length > 0 || result.keptFolders.length > 0, result, formatFlatten(result));
+      return failWith(flattenFailure(result), result, formatFlatten(result));
     }
     case 'product-number': {
       checkWholeTarget(command, args, flags);
       const result = addProductNumbers(args[0], { dryRun });
       // Files not found are enough as a report. It ends as a failure only when there is a failed file.
-      return failIf(result.failed.length > 0, result, formatProductNumbers(result));
+      return failWith(failCount(result.failed.length, 'file'), result, formatProductNumbers(result));
     }
     case 'normalize': {
       checkWholeTarget(command, args, flags);
       const result = normalizeFiles(args[0], { dryRun, includeLowercase: flags.has('include-lowercase') });
       // Overlapping or skipped items are enough as a report. It ends as a failure only when there is a failed file.
-      return failIf(result.failed.length > 0, result, formatNormalize(result));
+      return failWith(failCount(result.failed.length, 'file'), result, formatNormalize(result));
     }
     case 'rename-pattern': {
       checkWholeTarget(command, args, flags);
       const result = renamePattern(args[0], { dryRun, replace: values.get('replace'), number: values.get('number'), caseMode: values.get('case'), datePrefix: flags.has('date-prefix'), recursive: flags.has('recursive') });
       // A refused run (a name problem) and a failed file both end as a failure.
-      return failIf(result.refused || result.failed.length > 0, result, formatRenamePattern(result));
+      return failWith(result.refused ? 'Nothing was renamed because of problems with the new names. See the report.' : failCount(result.failed.length, 'file'), result, formatRenamePattern(result));
     }
     case 'collapse': {
       checkWholeTarget(command, args, flags);
       const result = collapse(args[0], { dryRun });
       // Skipped items are enough as a report. It ends as a failure only when there is a failed stretch.
-      return failIf(result.failed.length > 0, result, formatCollapse(result));
+      return failWith(failCount(result.failed.length, 'folder chain'), result, formatCollapse(result));
     }
     case 'sort-by': {
       checkWholeTarget(command, args, flags);
       const result = sortBy(args[0], { by: values.get('by'), dryRun, recursive: flags.has('recursive') });
       // Skipped files are enough as a report. It ends as a failure only when there is a file that could not be moved.
-      return failIf(result.failed.length > 0, result, formatSort(result));
+      return failWith(failCount(result.failed.length, 'file'), result, formatSort(result));
     }
     case 'sort-docs': {
       checkWholeTarget(command, args, flags);
       const result = sortDocs(args[0], { by: values.get('by'), dryRun, recursive: flags.has('recursive') });
-      return failIf(result.failed.length > 0, result, formatSort(result));
+      return failWith(failCount(result.failed.length, 'file'), result, formatSort(result));
     }
     case 'sort-photos': {
       checkWholeTarget(command, args, flags);
       const result = sortPhotos(args[0], { dryRun, recursive: flags.has('recursive') });
-      return failIf(result.failed.length > 0, result, formatSort(result));
+      return failWith(failCount(result.failed.length, 'file'), result, formatSort(result));
     }
     case 'extract-all': {
       checkWholeTarget(command, args, flags);
       const result = extractArchives(args[0], { dryRun, removeArchives: flags.has('remove-archives') });
       // Skipped items are enough as a report. It ends as a failure only when there is an archive that could not be extracted.
-      return failIf(result.failed.length > 0, result, formatExtractions(result));
+      return failWith(failCount(result.failed.length, 'archive'), result, formatExtractions(result));
     }
     case 'undo': {
       if (args.length > 0) throw new fc.FcError(`undo takes no path. Use --run=ID to choose a run: ${args.join(' ')}`);
@@ -446,7 +468,7 @@ function executeCommand(argv, { progress, readStdin = defaultReadStdin, base }) 
       if (flags.has('force') || flags.has('permanent')) throw new fc.FcError('run never overwrites or permanently deletes, so --force and --permanent cannot be used.');
       // Each step runs through execute, so the change journal records the whole recipe as one run. --dry-run previews every step.
       const result = runRecipe(args[0], args[1], { execute, dryRun, progress });
-      return failIf(result.failed, result, formatRecipe(result));
+      return failWith(recipeFailure(result), result, formatRecipe(result));
     }
     case 'du': {
       checkWholeTarget(command, args, flags);
