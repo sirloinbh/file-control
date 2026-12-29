@@ -86,7 +86,7 @@ function need(args, count, usage) {
 // The common check of commands that change a whole target.
 function checkWholeTarget(command, args, flags) {
   need(args, 1, `${command} <target>`);
-  // It is a command that cannot be undone. It refuses leftover arguments, so that only the front part of a path with unquoted spaces is taken and a wider folder is not handled.
+  // It changes a whole folder tree, and `fctl undo` cannot reverse every step. It refuses leftover arguments, so that only the front part of a path with unquoted spaces is taken and a wider folder is not handled.
   if (args.length > 1) throw new fc.FcError(`Only one target is accepted. Wrap paths that contain spaces in quotes: ${args.join(' ')}`);
   // C: means not the drive root but the current folder of that drive, so a folder different from the intended one could be handled.
   if (/^[A-Za-z]:(?![\\/])/.test(args[0])) throw new fc.FcError(`Write a path after the drive letter: ${args[0]}`);

@@ -157,7 +157,7 @@ The content of `write` and `append` may start with a single `-`, as in `- item`,
   - **A folder above the target** (#148): even if a folder above the target has a marker file directly inside or has an executable and a DLL together, it moves nothing and reports an error. If `myproj/package.json` exists, it does not handle `myproj/src` and `myproj/src/lib`. It looks at any number of levels up. However, it does not look at places where downloaded files easily land by accident: a drive root, the user folder and above, the default folders directly under the user folder (`Downloads`, `Desktop`, `Documents`, `Pictures`, `Videos`, `Music`, `OneDrive`, and so on), and the default folders directly under the OneDrive folder (`OneDrive\Desktop`, `OneDrive - Company\Documents`, and so on). A `user-folder\myproj` or `OneDrive\app` that the user created is examined. So even if `Downloads\package.json` exists, it can handle `Downloads\videos`, and if `Downloads\proj\package.json` exists, it blocks `Downloads\proj\src`. For a marker file that landed by accident anywhere else (`D:\data\package.json`), move the file named in the error and run again.
 - **Files with the hidden or system attribute** are not moved and are skipped with a reason. The attributes are read with PowerShell in one go (including the OneDrive folder; it passes along the folders `walk` saw as they are), and if it cannot read them it moves nothing and reports an error. Each run takes about 0.5 second more. On other operating systems it does not look at attributes.
 - **Folder settings and preview files** (`desktop.ini`, `Thumbs.db`, `ehthumbs.db`, `.DS_Store`) are not moved and are not counted in the folder's file count. So the folder name can be used even if `desktop.ini` is there. If only such files are left in the folder that held a moved file, it is seen as an empty folder and sent to the Recycle Bin together.
-- The judgments above look only at names and attributes. It cannot recognize a program folder that has no marker file (an executable and a data folder, for example). **There is no undo**, so check with `--dry-run` first.
+- The judgments above look only at names and attributes. It cannot recognize a program folder that has no marker file (an executable and a data folder, for example). [`fctl undo`](#undo-fctl-undo) can reverse a run, within the limits listed there (a file that changed after the run stays where it is, for example). Check with `--dry-run` first.
 - The names in `--dry-run` can change at run time. If another program creates the same name in the meantime, a number is added.
 - **How it moves** (#73, shared by `flatten`, `product-number`, and `normalize`)
   - For a file, it creates a hard link under the new name and then deletes the original name. A hard link fails if the same name already exists, so it does not overwrite a file another program created in the meantime.
@@ -235,7 +235,8 @@ npm test
 - **If it cannot read the metadata** (damaged, a different format, read limit exceeded), it reports that reason too. It also writes it when it renames by the folder number or reports a conflict. You cannot tell whether the title had a different number, so check.
 - **It does not overwrite.** If the same name exists, it skips and reports.
 - **An unreadable subfolder** (#74) is reported as "Skipped" and the other files are still changed. Files are changed one by one, so a folder it could not see does not affect other files. If it cannot read the target itself, it changes nothing and ends with an error.
-- **There is no undo.** For OneDrive online-only files, reading the metadata can trigger a download. `.ts` and `.mts` read the beginning regardless of name, so this can happen even for a source file without a number.
+- **Undo.** [`fctl undo`](#undo-fctl-undo) can reverse a run, within the limits listed there.
+- **OneDrive.** For OneDrive online-only files, reading the metadata can trigger a download. `.ts` and `.mts` read the beginning regardless of name, so this can happen even for a source file without a number.
 
 ## Normalize file names
 
@@ -251,7 +252,7 @@ npm test
 - **It does not change the inside of folders that programs look up by name.** Like `flatten`, these are program folders (`node_modules`, `__pycache__`, and so on), folders that hold a project marker file (`package.json` and so on), folders that hold an executable and a DLL together, and folders with the hidden attribute. It also does not change a saved web page (`page.html`) and its `page_files` folder. It reports once per folder, only when there is a file that would change. If the target is inside a program folder, or directly inside the target there is a project marker file or an executable and a DLL together, it refuses.
 - **It also refuses when a folder above the target is a project or program folder** (#167). The criterion is the same as the check of the folder above in `flatten` (#148). If `myproj/package.json` exists, it does not handle `myproj/src` and `myproj/src/a`, and if `App/a.exe` and `App/b.dll` exist, it does not handle `App/sub`. It does not look at marker files directly inside a drive root, the user folder and above, or a default folder such as `Downloads` and `OneDrive\Desktop`.
 - **Check with the preview first.** It cannot recognize program files not listed above or files linked by name.
-- **There is no undo.**
+- **Undo.** [`fctl undo`](#undo-fctl-undo) can reverse a run, within the limits listed there.
 
 ## Collapse consecutive folders
 
@@ -265,14 +266,14 @@ npm test
 - **What it skips**: leftovers, system folders, a stretch that holds a link, and a stretch that contains such an item. If a repository is inside, it refuses everything, the same as `flatten`.
 - **If an inner stretch fails, the stretch above that contains it is not collapsed either.**
 - **It does not collapse a stretch that holds a hidden folder** (#85). When it collapses, the bottom folder is moved to the top name, so the folder attributes and ACL (permissions) become those of the bottom folder. If the top is hidden the hiding is lifted, if the bottom is hidden the top name becomes hidden and looks gone, and if a middle one is hidden the inside is exposed, so if any folder of the stretch is hidden it skips with a reason. It reads the attributes with PowerShell in one go (only when there is a stretch to collapse, enumerating only the parents of the stretch folders, about 0.5 second), and if it cannot read them it collapses nothing and reports an error. The system attribute follows the bottom folder along with the folder icon (`desktop.ini`), so it is not blocked. In this case, if `desktop.ini` has a display name (`LocalizedResourceName`), Explorer shows that display name instead of the top name. It does not recognize folders with a different ACL, and the bottom folder's ACL remains (not tested). On other operating systems it does not look at attributes.
-- **There is no undo.**
+- **Undo.** [`fctl undo`](#undo-fctl-undo) can reverse a run, within the limits listed there.
 
 ## Find files by condition
 
 `fctl find <target>` lists the files under the target that match every condition you give (#393). It does not touch any file, so `--dry-run` gives the same result.
 
 ```
-fctl find D:Videos --larger=1GB --older=180d --ext=mp4,mkv --sort=size
+fctl find D:\Videos --larger=1GB --older=180d --ext=mp4,mkv --sort=size
 ```
 
 - **`--larger=SIZE` / `--smaller=SIZE`**: more or less than a size, written as `500` (bytes), `500KB`, `1.5MB`, `1GB` or `1TB`. Units are 1024-based, like the sizes fctl prints. The bounds are exclusive.
@@ -288,7 +289,7 @@ fctl find D:Videos --larger=1GB --older=180d --ext=mp4,mkv --sort=size
 `fctl du <target>` lists the subfolders under the target with their total size and file count, largest first, and prints the total at the end (#395). It does not touch any file, so `--dry-run` gives the same result.
 
 ```
-fctl du D:Videos --depth=2 --top=10
+fctl du D:\Videos --depth=2 --top=10
 ```
 
 - **`--depth=N`** (default 1): how many folder levels to list. At depth 1 only the folders directly under the target are listed, and each size includes everything below it. At depth 2 their subfolders are listed too.
