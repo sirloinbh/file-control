@@ -741,3 +741,18 @@ test('the summary line counts the sidecar files of the copies too (#422)', () =>
   assert.match(done.find((line) => line.startsWith('Groups ')), /^Groups 1, Recycle Bin 1, sidecars 2, failed 0, /);
   assert.strictEqual(recycled.length, 3);
 });
+
+test('remove-duplicates reports the scan and the removal, and a failing display changes nothing (#477)', () => {
+  const dir = tempDir();
+  const files = { 'ABC-123.mp4': mp4({ seconds: 3600 }), 'old/ABC-123.mp4': mp4({ seconds: 3600, width: 1280, height: 720 }) };
+  for (let i = 0; i < 98; i += 1) files[`other/clip${i}x.avi`] = 'x';
+  make(dir, files);
+  const lines = [];
+  const progress = (line) => lines.push(line);
+  run(['remove-duplicates', '--dry-run', dir], { progress });
+  assert.deepStrictEqual(lines, ['Checked 100 video files so far...']);
+  lines.length = 0;
+  const { code } = removeDuplicates(dir, { onProgress: () => { throw new Error('display broke'); } });
+  run(['remove-duplicates', dir, `--yes=${code}`], { progress });
+  assert.deepStrictEqual(lines, ['Checked 100 video files so far...', 'Sending to the Recycle Bin: 1 (in batches of 100)', `1/1 Move to the Recycle Bin: ${path.join('old', 'ABC-123.mp4')}`]);
+});

@@ -266,3 +266,19 @@ test('remove-low-quality는 같은 파일의 다른 이름(하드링크)은 한 
   assert.deepStrictEqual(names(dir, plan.removals), ['a.mp4']);
   assert.deepStrictEqual(plan.kept.map((item) => [path.basename(item.path), /hard link: a\.mp4/.test(item.reason)]), [['b.mp4', true]]);
 });
+
+test('find-low-quality and remove-low-quality report the scan, and the removal reports each file (#477)', () => {
+  const dir = tempDir();
+  put(dir, 'small.mp4', mp4({ width: 480, height: 270 }));
+  for (let i = 0; i < 99; i += 1) put(dir, `other/clip${i}.avi`, 'x');
+  const lines = [];
+  const progress = (line) => lines.push(line);
+  run(['find-low-quality', dir], { progress });
+  run(['remove-low-quality', '--dry-run', dir], { progress });
+  const scan = 'Checked 100 video files so far...';
+  assert.deepStrictEqual(lines, [scan, scan]);
+  lines.length = 0;
+  const { code } = removeLowQuality(dir, { onProgress: () => { throw new Error('display broke'); } });
+  run(['remove-low-quality', dir, `--yes=${code}`], { progress });
+  assert.deepStrictEqual(lines, [scan, 'Sending to the Recycle Bin: 1 (in batches of 100)', '1/1 Move to the Recycle Bin: small.mp4']);
+});

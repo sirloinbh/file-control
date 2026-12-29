@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('node:path');
+const { safeProgress } = require('./base');
 const { FcError, formatSize } = require('./commands');
 const { grant, walk, fileSizeInside, compareRelative } = require('./target');
 const { findProductNumberRanges, halfWidth, notProductWords } = require('./product');
@@ -335,7 +336,8 @@ function chooseKeeper(files) {
 const PROGRESS_EVERY = 100;
 
 // onProgress(line) is called after every PROGRESS_EVERY videos examined (#326).
-function findDuplicateNames(dir, { entries, onProgress } = {}) {
+function findDuplicateNames(dir, { entries, onProgress: sink } = {}) {
+  const onProgress = safeProgress(sink);
   // A bad product word file stops the command here, not once per file as "could not read".
   notProductWords();
   const access = grant(dir, ['read']);

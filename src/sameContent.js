@@ -8,6 +8,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { safeProgress } = require('./base');
 const { FcError, formatSize, recycleTarget } = require('./commands');
 const { grant, walk, fileStamp, compareRelative } = require('./target');
 const { LEFTOVER, SYSTEM_FOLDER, PROGRAM_FOLDER, rejectRepository } = require('./guards');
@@ -60,13 +61,7 @@ function chooseKeeper(files) {
 // A file that cannot be read or changed while it was read goes to skipped. If onProgress(line) is given, it is called after every PROGRESS_EVERY files hashed.
 function findSameContent(dir, { entries, onProgress: sink } = {}) {
   // A failing progress display does not affect the result.
-  const onProgress = sink && ((line) => {
-    try {
-      sink(line);
-    } catch {
-      // ignored
-    }
-  });
+  const onProgress = safeProgress(sink);
   const access = grant(dir, ['read']);
   const listed = entries ?? walk(access.target);
   rejectRepository(access.target, listed);
