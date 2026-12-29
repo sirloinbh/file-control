@@ -5,7 +5,8 @@ Handle the file and folder work the user asks for in words (create, read, edit, 
 ## Running
 
 - Run it with `node bin/fctl.js <command>`. The command list is in `node bin/fctl.js --help` and [README.md](README.md).
-- For work `fctl` cannot do (editing part of a file's content, searching by condition, and so on), use Claude Code's default tools, but follow the rules below the same way.
+- To search, use `fctl find` (by size, date, extension and name), `fctl du` (what takes the space) and `fctl find-same-content` (files with the same content). They keep fctl's rules for links and protected places, which a shell search of your own does not.
+- For work `fctl` cannot do (editing part of a file's content, and so on), use Claude Code's default tools, but follow the rules below the same way.
 - When the user says "Downloads", "Desktop", or "Documents", check the real path with `ls` before using it, such as `C:\Users\kimbh\Downloads`, `C:\Users\kimbh\OneDrive\Desktop`, and `C:\Users\kimbh\OneDrive\문서` (`문서` is the Korean name of the Documents folder, kept because it is a real path).
 
 ## Rules
