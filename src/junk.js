@@ -14,9 +14,8 @@ const { FcError } = require('./commands');
 const { grant, walk, fileStamp } = require('./target');
 const { parseAge } = require('./find');
 const { FOLDER_METADATA } = require('./flatten');
-const { LEFTOVER, SYSTEM_FOLDER, rejectRepository } = require('./guards');
+const { LEFTOVER, SYSTEM_FOLDER, rejectRepository, guardFolders, guardOf } = require('./guards');
 const { REMOVAL_LOG } = require('./removalLog');
-const { guardedFolders, guardOf } = require('./sort');
 const { planSafeRemovals, runConfirmedRemoval, mismatchHints, holdReason, checkOne, FILE_BATCH, MAX_RECYCLE_SIZE } = require('./removal');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -80,7 +79,8 @@ function findJunk(dir, { older, now, entries: given } = {}) {
   const access = grant(dir, ['read']);
   const entries = given ?? walk(access.target);
   rejectRepository(access.target, entries);
-  const guarded = guardedFolders(entries);
+  const guarded = guardFolders(access.target, entries);
+  const reported = new Set();
   const checkedAt = now ?? Date.now();
   const result = { target: access.target, olderMs: limit, junk: [], kept: [], skipped: [] };
   const files = new Map();
@@ -92,7 +92,13 @@ function findJunk(dir, { older, now, entries: given } = {}) {
     if (entry.type !== 'file') continue;
     const name = path.basename(entry.relative);
     const parts = entry.relative.split(path.sep);
-    if (guardOf(entry.relative, guarded) !== undefined) continue;
+    const guard = guardOf(entry.relative, guarded);
+    if (guard !== undefined) {
+      // Said once for the folder, not for each file.
+      if (!reported.has(guard)) result.skipped.push({ path: path.join(access.target, guard), reason: `Left whole because it is a ${guarded.get(guard)}.` });
+      reported.add(guard);
+      continue;
+    }
     if (parts.some((part) => SYSTEM_FOLDER.test(part)) || FOLDER_METADATA.test(name) || LEFTOVER.test(name) || REMOVAL_LOG.test(name)) continue;
     let stat;
     try {

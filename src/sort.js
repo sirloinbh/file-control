@@ -8,7 +8,7 @@ const { FcError } = require('./commands');
 const { grant } = require('./target');
 const { moveWithoutOverwrite } = require('./safeMove');
 const journal = require('./journal');
-const { LEFTOVER, PROGRAM_FOLDER, PROJECT_FILE, rejectRepository, rejectProjectAncestor } = require('./guards');
+const { LEFTOVER, PROJECT_FILE, rejectRepository, rejectProjectAncestor, guardFolders, guardOf } = require('./guards');
 const { FOLDER_METADATA } = require('./flatten');
 const { listEntries } = require('./walk');
 const { sidecarMoves } = require('./sidecar');
@@ -73,28 +73,6 @@ function guardTarget(target, entries) {
   if (marker) throw new FcError(`Not handled because the target looks like a project folder (contains ${marker.relative}). Choose a folder below it as the target: ${target}`);
 }
 
-// The folders a recursive sort must leave whole: program folders (node_modules and so on) and folders that hold a project marker file.
-// Taking files out of them would break the project or the dependencies, and there is nothing to restore them from.
-function guardedFolders(entries) {
-  const guarded = new Map();
-  for (const entry of entries) {
-    const name = path.basename(entry.relative);
-    const parent = path.dirname(entry.relative);
-    if (entry.type === 'dir' && PROGRAM_FOLDER.test(name)) guarded.set(entry.relative, `program folder (${name})`);
-    else if (entry.type === 'file' && parent !== '.' && PROJECT_FILE.test(name) && !guarded.has(parent)) guarded.set(parent, `project folder (contains ${name})`);
-  }
-  return guarded;
-}
-
-function guardOf(relative, guarded) {
-  const parts = relative.split(path.sep);
-  for (let depth = 1; depth <= parts.length; depth++) {
-    const folder = parts.slice(0, depth).join(path.sep);
-    if (guarded.has(folder)) return folder;
-  }
-  return undefined;
-}
-
 // The subtitle and sidecar files of the videos in the list (#426): { sidecar path (lower case) -> video path }. They are not sorted by a rule of their own; they go where their video goes (or stay with it).
 function ownedSidecars(entries, guarded) {
   const { VIDEO_EXTENSIONS } = require('./video');
@@ -130,7 +108,8 @@ function planSortWith(dir, rule, { recursive = false } = {}) {
   let stay = 0;
   let ignored = 0;
   const taken = new Set();
-  const guarded = recursive ? guardedFolders(entries) : new Map();
+  // An .exe and a .dll directly in the target are ordinary downloads, so only the subfolders are guarded.
+  const guarded = recursive ? guardFolders(target, entries) : new Map();
   const reported = new Set();
   const owned = ownedSidecars(entries, guarded);
   for (const entry of entries) {
@@ -276,4 +255,4 @@ function formatSort(result) {
   return lines.join('\n');
 }
 
-module.exports = { KINDS, OTHER_FOLDER, RULES, kindFolder, monthFolder, guardedFolders, guardOf, planSortWith, applySort, sortBy, formatSort };
+module.exports = { KINDS, OTHER_FOLDER, RULES, kindFolder, monthFolder, planSortWith, applySort, sortBy, formatSort };

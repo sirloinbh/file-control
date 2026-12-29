@@ -5,7 +5,7 @@ const path = require('node:path');
 const { FcError, remove, hiddenOrSystemEntries, recycleEmptyFolders, recycleBinState, bareDeviceInside, MAX_RECYCLE_PATH } = require('./commands');
 const { extractProductNumbers } = require('./product');
 const { grant, walk } = require('./target');
-const { MAX_NAME, LEFTOVER, SYSTEM_FOLDER, PROGRAM_FOLDER, PROJECT_FILE, leftoverNote, rejectRepository, rejectProjectAncestor } = require('./guards');
+const { MAX_NAME, LEFTOVER, SYSTEM_FOLDER, PROGRAM_FOLDER, leftoverNote, rejectRepository, rejectProjectAncestor, nestedGuards, rejectOwnGuard, guardOf } = require('./guards');
 const { moveWithoutOverwrite } = require('./safeMove');
 const { VIDEO_EXTENSIONS, TRANSPORT_EXTENSIONS } = require('./video');
 const { informativeFolder, containerFolder, subtitleFolder, languageFolder, titleStart, withOuterFolder, outerFolders, detailedName, prefixedName, withTags } = require('./flattenNames');
@@ -60,43 +60,9 @@ function guardedFolders(target, entries, attributes) {
     if (dir === path.dirname(dir)) break;
   }
   rejectProjectAncestor(target);
-  const guarded = new Map();
-  const add = (relative, reason) => {
-    if (!guarded.has(relative)) guarded.set(relative, reason);
-  };
-  const programs = new Map();
-  for (const entry of entries) {
-    const name = path.basename(entry.relative);
-    const parent = path.dirname(entry.relative);
-    if (entry.type === 'dir') {
-      if (PROGRAM_FOLDER.test(name)) add(entry.relative, `program folder (${name})`);
-      else if ((attributes.get(entry.relative) ?? 0) & 2) add(entry.relative, 'folder with the hidden attribute');
-      continue;
-    }
-    if (entry.type !== 'file') continue;
-    if (PROJECT_FILE.test(name)) {
-      if (parent === '.') throw new FcError(`Not handled because the target looks like a project folder (contains ${name}). Choose a folder below it as the target: ${target}`);
-      add(parent, `project folder (contains ${name})`);
-    }
-    const ext = path.extname(name).toLowerCase();
-    if (ext === '.exe' || ext === '.dll') programs.set(parent, new Set([...(programs.get(parent) ?? []), ext]));
-  }
-  for (const [parent, kinds] of programs) {
-    if (kinds.size < 2) continue;
-    if (parent === '.') throw new FcError(`Not handled because the target holds both executables and DLLs, so it is treated as a program folder. Choose a folder below it as the target: ${target}`);
-    add(parent, 'program folder holding both executables and DLLs');
-  }
+  const { guarded, own } = nestedGuards(entries, attributes);
+  rejectOwnGuard(target, own);
   return guarded;
-}
-
-// If the path is under a folder to leave, it returns the relative path of the outermost such folder; otherwise undefined.
-function guardOf(relative, guarded) {
-  const parts = relative.split(path.sep);
-  for (let depth = 1; depth <= parts.length; depth++) {
-    const folder = parts.slice(0, depth).join(path.sep);
-    if (guarded.has(folder)) return folder;
-  }
-  return undefined;
 }
 
 // A folder name can be used only when the file is the only item in that folder (including below). If there are several, the distinction such as ep1 and ep2 is lost.

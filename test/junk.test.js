@@ -309,3 +309,16 @@ test('a keeper that changed a moment ago stops the copy from being sent', () => 
   assert.match(result.failed[0].reason, /the file it copies (changed|changed just now)/);
   assert.deepStrictEqual(names(dir), ['doc (1).pdf', 'doc.pdf']);
 });
+
+test('remove-junk does not look inside a portable program or a hidden folder and says so (#471)', { skip: process.platform !== 'win32' && 'Windows attributes' }, () => {
+  const dir = tempDir();
+  make(dir, { 'App/tool.exe': 'MZ', 'App/lib.dll': 'DLL', 'App/cache.tmp': 'x', 'secret/s.tmp': 'x', 'ok.tmp': 'x' });
+  realExecFileSync('attrib', ['+h', path.join(dir, 'secret')]);
+  const result = findJunk(dir);
+  assert.deepStrictEqual(Object.keys(junkOf(dir, result)), ['ok.tmp']);
+  assert.deepStrictEqual(result.skipped.map((s) => [rel(dir, s.path), s.reason]).sort(), [
+    ['App', 'Left whole because it is a program folder holding both executables and DLLs.'],
+    ['secret', 'Left whole because it is a folder with the hidden attribute.'],
+  ]);
+  assert.match(run(['remove-junk', dir]), /App \(Left whole/);
+});

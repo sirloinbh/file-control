@@ -6,7 +6,7 @@ const commands = require('./commands');
 const { FcError, freshPath } = commands;
 const { grant, walk } = require('./target');
 const { normalizeName } = require('./normalize');
-const { PROGRAM_FOLDER, PROJECT_FILE, leftoverNote, rejectRepository, looksLikeGitDir, rejectProjectAncestor } = require('./guards');
+const { PROGRAM_FOLDER, leftoverNote, rejectRepository, looksLikeGitDir, rejectProjectAncestor, nestedGuards, rejectOwnGuard, addHiddenFolders } = require('./guards');
 const { moveWithoutOverwrite } = require('./safeMove');
 const journal = require('./journal');
 const { skipReason, applyRenames } = require('./rename');
@@ -42,51 +42,18 @@ function guardedFolders(target, entries) {
   }
   // If a folder above is a project or program folder, a name inside the target may also be a name the program looks for. It refuses by the same criterion as flatten (#167).
   rejectProjectAncestor(target);
-  const guarded = new Map();
-  const add = (relative, reason) => {
-    if (!guarded.has(relative)) guarded.set(relative, reason);
-  };
+  const { guarded, own } = nestedGuards(entries);
+  rejectOwnGuard(target, own);
   const dirs = new Map(entries.filter((entry) => entry.type === 'dir').map((entry) => [nameKey(entry.relative), entry.relative]));
   const pages = new Map();
-  const programs = new Map();
   for (const entry of entries) {
-    const name = path.basename(entry.relative);
-    const parent = path.dirname(entry.relative);
-    if (entry.type === 'dir') {
-      if (PROGRAM_FOLDER.test(name)) add(entry.relative, `program folder (${name})`);
-      continue;
-    }
-    if (entry.type !== 'file') continue;
-    if (PROJECT_FILE.test(name)) {
-      if (parent === '.') throw new FcError(`Not handled because the target looks like a project folder (contains ${name}). Choose a folder below it as the target: ${target}`);
-      add(parent, `project folder (contains ${name})`);
-    }
-    const page = WEB_PAGE.exec(name);
-    const files = page && dirs.get(nameKey(path.join(parent, `${page[1]}_files`)));
-    if (files) {
-      add(files, `resource folder of the web page (${name})`);
-      pages.set(entry.relative, path.basename(files));
-    }
-    const ext = path.extname(name).toLowerCase();
-    if (ext === '.exe' || ext === '.dll') programs.set(parent, new Set([...(programs.get(parent) ?? []), ext]));
-  }
-  for (const [parent, kinds] of programs) {
-    if (kinds.size < 2) continue;
-    if (parent === '.') throw new FcError(`Not handled because the target holds both executables and DLLs, so it is treated as a program folder. Choose a folder below it as the target: ${target}`);
-    add(parent, 'program folder holding both executables and DLLs');
+    const page = entry.type === 'file' && WEB_PAGE.exec(path.basename(entry.relative));
+    const files = page && dirs.get(nameKey(path.join(path.dirname(entry.relative), `${page[1]}_files`)));
+    if (!files) continue;
+    if (!guarded.has(files)) guarded.set(files, `resource folder of the web page (${path.basename(entry.relative)})`);
+    pages.set(entry.relative, path.basename(files));
   }
   return { guarded, pages, dirs };
-}
-
-// It adds folders with the hidden attribute to guarded. The inside of a folder to keep is not changed anyway, so it is not looked at.
-function addHiddenFolders(target, { guarded, dirs }) {
-  const inside = (relative) => [...guarded.keys()].some((dir) => relative === dir || relative.startsWith(dir + path.sep));
-  const folders = [''].concat([...dirs.values()].filter((relative) => !inside(relative)));
-  // It is called through the module so that tests can swap it in.
-  for (const [relative, bits] of commands.hiddenOrSystemEntries(target, folders)) {
-    const folder = dirs.get(nameKey(relative));
-    if (bits & 2 && folder !== undefined && !guarded.has(folder)) guarded.set(folder, 'folder with the hidden attribute');
-  }
 }
 
 // If the relative path is inside a folder to keep, it returns the outermost such folder.
