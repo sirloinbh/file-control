@@ -240,7 +240,7 @@ function copyFolderTimes(src, dest) {
 }
 
 // fs.cpSync turns a relative symbolic link into an absolute one that leads into src, which is deleted next. For a target outside src that is what keeps the link working,
-// but a target inside src moves along, so there the link gets its own relative text back (#499). A junction is always absolute, and fs.cpSync copies it as a folder, so it is left alone.
+// but a target inside src moves along, so there the link becomes relative again (#499). The text is made anew, because the old one can go up and back in by the name of the moved folder, which may change. A junction is always absolute, and fs.cpSync copies it as a folder, so it is left alone.
 function keepInnerLinks(src, dest) {
   const root = path.resolve(src);
   const walkDir = (from, to) => {
@@ -250,10 +250,11 @@ function keepInnerLinks(src, dest) {
       if (entry.isDirectory()) walkDir(link, copied);
       if (!entry.isSymbolicLink() || !fs.lstatSync(copied).isSymbolicLink()) continue;
       const text = fs.readlinkSync(link);
-      if (path.isAbsolute(text) || !isSameOrUnder(pathKey(root), pathKey(path.resolve(from, text)))) continue;
+      const inner = path.resolve(from, text);
+      if (path.isAbsolute(text) || !isSameOrUnder(pathKey(root), pathKey(inner))) continue;
       const type = fs.statSync(link, { throwIfNoEntry: false })?.isDirectory() ? 'dir' : 'file';
       fs.unlinkSync(copied);
-      fs.symlinkSync(text, copied, type);
+      fs.symlinkSync(path.relative(from, inner) || '.', copied, type);
     }
   };
   if (fs.lstatSync(root).isDirectory()) walkDir(root, path.resolve(dest));
