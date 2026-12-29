@@ -15,8 +15,8 @@ const DANGEROUS_OPTIONS = {
   permanent: { label: 'Permanent delete', warning: 'Items are deleted for good without going to the Recycle Bin (for Move: the items it replaces). This cannot be undone.' },
 };
 
-// Whether what Overwrite replaces goes to the Recycle Bin, so it can be brought back (#465).
-const RECYCLES_REPLACED = new Set(['rename']);
+// Whether what Overwrite replaces goes to the Recycle Bin, so it can be brought back (#465, #481).
+const RECYCLES_REPLACED = new Set(['rename', 'mv']);
 const recyclesReplaced = (argv) => RECYCLES_REPLACED.has(argv[0]) && !isOn(dangerOptionsOf(argv).permanent);
 const RECYCLED_WARNING = 'Existing items are replaced. The replaced items go to the Recycle Bin.';
 
