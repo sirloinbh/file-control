@@ -239,12 +239,33 @@ function copyFolderTimes(src, dest) {
   }
 }
 
+// fs.cpSync turns a relative symbolic link into an absolute one that leads into src, which is deleted next. For a target outside src that is what keeps the link working,
+// but a target inside src moves along, so there the link gets its own relative text back (#499). A junction is always absolute, and fs.cpSync copies it as a folder, so it is left alone.
+function keepInnerLinks(src, dest) {
+  const root = path.resolve(src);
+  const walkDir = (from, to) => {
+    for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+      const link = path.join(from, entry.name);
+      const copied = path.join(to, entry.name);
+      if (entry.isDirectory()) walkDir(link, copied);
+      if (!entry.isSymbolicLink() || !fs.lstatSync(copied).isSymbolicLink()) continue;
+      const text = fs.readlinkSync(link);
+      if (path.isAbsolute(text) || !isSameOrUnder(pathKey(root), pathKey(path.resolve(from, text)))) continue;
+      const type = fs.statSync(link, { throwIfNoEntry: false })?.isDirectory() ? 'dir' : 'file';
+      fs.unlinkSync(copied);
+      fs.symlinkSync(text, copied, type);
+    }
+  };
+  if (fs.lstatSync(root).isDirectory()) walkDir(root, path.resolve(dest));
+}
+
 // The copy half of a move to another drive: dest is a full copy of src, or it is removed again and the error is thrown. dest must not exist.
 function copyAcross(src, dest) {
   // Because it moves by copying, it first refuses links that never end, the same as cp (#142). Nothing was copied, so the source and the target stay as they were.
   rejectLoopingLinks(src, dest);
   try {
     fs.cpSync(src, dest, { recursive: true, preserveTimestamps: true });
+    keepInnerLinks(src, dest);
     copyFolderTimes(src, dest);
   } catch (copyErr) {
     fs.rmSync(dest, { recursive: true, force: true });
