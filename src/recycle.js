@@ -125,7 +125,7 @@ function recycleTarget(target) {
 
 // Each function that moves something to or from the Recycle Bin runs inside hold(), so the UI never ends the job process in the middle of it (#464).
 const moveToRecycleBin = (target, options) => hold(() => moveToRecycleBinNow(target, options));
-const restoreFromRecycleBin = (target, options) => hold(() => restoreNow(target, options));
+const restoreFromRecycleBin = (items, options) => (items.length === 0 ? [] : hold(() => restoreNow(items, options)));
 const recycleEmptyFolders = (folders, options) => (folders.length === 0 ? [] : hold(() => recycleEmptyFoldersNow(folders, options)));
 const recycleFiles = (items, options) => (items.length === 0 ? [] : hold(() => recycleFilesNow(items, options)));
 
@@ -212,83 +212,118 @@ function scriptStartFailure(err, checks, notSent) {
   return undefined;
 }
 
-// It puts an item back where it was deleted from, by its original path (#467).
-// With a stamp (FC_RESTORE_MTIME, and FC_RESTORE_SIZE for a file), only an item with that modification time and size counts, so another version deleted from the same place never comes back instead.
-// Of several that match, the one deleted closest to FC_RESTORE_TIME (ms since 1970) comes back, and a tie or an unknown deletion time is 'ambiguous'.
+// It puts items back where they were deleted from, by their original paths (#467), several with one PowerShell run (#474): starting PowerShell and listing the Recycle Bin for each item took minutes for a few hundred.
+// Each input line is "path mtime size time": the path as UTF-16 base64, and - for a value that is not known. The Recycle Bin is listed once, before the first item is restored.
+// With an mtime (and a size for a file), only an item with that modification time and size counts, so another version deleted from the same place never comes back instead.
+// Of several that match, the one deleted closest to time (ms since 1970) comes back, and a tie or an unknown deletion time is 'ambiguous'.
 // Without a stamp (an old journal), the latest one comes back.
 // The deletion time comes from the $I file that Windows keeps beside each deleted item ($R): 8 bytes version, 8 bytes size, 8 bytes FILETIME. It is in UTC, unlike the text the shell shows.
-// It never overwrites: the caller checks that the original path is free, and 'undelete' on a taken name is refused by the shell here too (the result is then 'failed').
-// Prints one word: ok, notfound (nothing deleted from that path), other (only other versions), ambiguous, or failed.
+// It never overwrites: the caller checks that the original path is free, and it looks again here right before 'undelete' (the result is then 'failed').
+// For each line it prints the status and the path: ok, notfound (nothing deleted from that path), other (only other versions), ambiguous, or failed. One item that fails does not stop the ones after it.
 const RESTORE_SCRIPT = String.raw`if (-not [Environment]::UserInteractive) { exit 75 }
-$t = $env:FC_RESTORE
-$dir = [IO.Path]::GetDirectoryName($t).TrimEnd('\')
-$leaf = [IO.Path]::GetFileName($t)
+$u = [Text.Encoding]::Unicode
+$wanted = @(foreach ($line in $input) {
+  if (-not $line) { continue }
+  $f = $line.Split(' ')
+  $p = $u.GetString([Convert]::FromBase64String($f[0]))
+  [pscustomobject]@{ Id = $f[0]; Path = $p; Key = [IO.Path]::GetDirectoryName($p).TrimEnd('\') + '\' + [IO.Path]::GetFileName($p); MTime = $f[1]; Size = $f[2]; Time = $f[3] }
+})
+$found = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+foreach ($w in $wanted) { $found[$w.Key] = New-Object Collections.ArrayList }
 $bin = (New-Object -ComObject Shell.Application).NameSpace(10)
-$stamped = [bool]$env:FC_RESTORE_MTIME
+if ($bin -eq $null) { exit 76 }
+foreach ($i in $bin.Items()) {
+  try {
+    $ext = [IO.Path]::GetExtension([string]$i.Path)
+    $name = [string]$i.Name
+    if ($ext -ne '' -and -not $name.EndsWith($ext, [StringComparison]::OrdinalIgnoreCase)) { $name = $name + $ext }
+    $key = ([string]$i.ExtendedProperty('System.Recycle.DeletedFrom')).TrimEnd('\') + '\' + $name
+    if ($found.ContainsKey($key)) { [void]$found[$key].Add($i) }
+  } catch { }
+}
 function DeletedAt([string]$p) {
   try {
     $info = [IO.Path]::Combine([IO.Path]::GetDirectoryName($p), '$I' + [IO.Path]::GetFileName($p).Substring(2))
     return [long][Math]::Floor([decimal]([BitConverter]::ToInt64([IO.File]::ReadAllBytes($info), 16) - 116444736000000000) / 10000)
   } catch { return $null }
 }
-function Matches([string]$p) {
+function Matches([string]$p, $w) {
   try {
     $dir = [IO.Directory]::Exists($p)
     $e = if ($dir) { [IO.DirectoryInfo]::new($p) } else { [IO.FileInfo]::new($p) }
     if (-not $e.Exists) { return $false }
-    if ([long][Math]::Truncate([decimal]($e.LastWriteTimeUtc.Ticks - 621355968000000000) / 10000) -ne [long]$env:FC_RESTORE_MTIME) { return $false }
-    if ($env:FC_RESTORE_SIZE) { return (-not $dir) -and ($e.Length -eq [long]$env:FC_RESTORE_SIZE) }
+    if ([long][Math]::Truncate([decimal]($e.LastWriteTimeUtc.Ticks - 621355968000000000) / 10000) -ne [long]$w.MTime) { return $false }
+    if ($w.Size -ne '-') { return (-not $dir) -and ($e.Length -eq [long]$w.Size) }
     return $true
   } catch { return $false }
 }
-$best = $null; $bestWhen = $null; $seen = $false; $tie = $false
-foreach ($i in $bin.Items()) {
-  if (([string]$i.ExtendedProperty('System.Recycle.DeletedFrom')).TrimEnd('\') -ne $dir) { continue }
-  $ext = [IO.Path]::GetExtension([string]$i.Path)
-  $name = [string]$i.Name
-  if ($ext -ne '' -and -not $name.EndsWith($ext, [StringComparison]::OrdinalIgnoreCase)) { $name = $name + $ext }
-  if ($name -ne $leaf) { continue }
-  $seen = $true
-  if ($stamped) {
-    if (-not (Matches ([string]$i.Path))) { continue }
-    $at = DeletedAt ([string]$i.Path)
-    $when = if ($at -eq $null) { [long]::MaxValue } else { [Math]::Abs($at - [long]$env:FC_RESTORE_TIME) }
-    if ($best -ne $null -and $when -eq $bestWhen) { $tie = $true }
-    if ($best -eq $null -or $when -lt $bestWhen) { $best = $i; $bestWhen = $when; $tie = $false }
-    continue
+function Restore($w) {
+  $best = $null; $bestWhen = $null; $tie = $false
+  $items = $found[$w.Key]
+  foreach ($i in $items) {
+    if ($w.MTime -ne '-') {
+      if (-not (Matches ([string]$i.Path) $w)) { continue }
+      $at = DeletedAt ([string]$i.Path)
+      $when = if ($at -eq $null) { [long]::MaxValue } else { [Math]::Abs($at - [long]$w.Time) }
+      if ($best -ne $null -and $when -eq $bestWhen) { $tie = $true }
+      if ($best -eq $null -or $when -lt $bestWhen) { $best = $i; $bestWhen = $when; $tie = $false }
+      continue
+    }
+    $when = $i.ExtendedProperty('System.Recycle.DateDeleted')
+    if ($best -eq $null -or $when -gt $bestWhen) { $best = $i; $bestWhen = $when }
   }
-  $when = $i.ExtendedProperty('System.Recycle.DateDeleted')
-  if ($best -eq $null -or $when -gt $bestWhen) { $best = $i; $bestWhen = $when }
+  if ($best -eq $null) { if ($items.Count -gt 0) { return 'other' }; return 'notfound' }
+  if ($tie) { return 'ambiguous' }
+  if (Test-Path -LiteralPath $w.Path) { return 'failed' }
+  [void]$best.InvokeVerb('undelete')
+  if (Test-Path -LiteralPath $w.Path) { return 'ok' }
+  return 'failed'
 }
-if ($best -eq $null) { if ($seen) { 'other' } else { 'notfound' }; exit 0 }
-if ($tie) { 'ambiguous'; exit 0 }
-if (Test-Path -LiteralPath $t) { 'failed'; exit 0 }
-$best.InvokeVerb('undelete')
-if (Test-Path -LiteralPath $t) { 'ok' } else { 'failed' }`;
+foreach ($w in $wanted) {
+  $status = 'failed'
+  try { $status = Restore $w } catch { $status = 'failed' }
+  [Console]::Out.WriteLine($status + ' ' + $w.Id)
+  [Console]::Out.Flush()
+}`;
 
-const RESTORE_STATUS = new Set(['ok', 'notfound', 'other', 'ambiguous']);
+const RESTORE_STATUS = new Set(['ok', 'notfound', 'other', 'ambiguous', 'failed']);
 
-// Restores one item from the Recycle Bin to its original path. stamp is what journal.stampOf gave before the item went, and time (ms) is when it went.
-// It returns { status: 'ok' | 'notfound' | 'other' | 'ambiguous' | 'failed' }.
-function restoreNow(target, { stamp, time, script = RESTORE_SCRIPT } = {}) {
-  const full = path.resolve(target);
+// Restores items [{ path, stamp, time }] from the Recycle Bin to their original paths with one PowerShell run. stamp is what journal.stampOf gave before the item went, and time (ms) is when it went.
+// It returns [{ path, status, reason }] in the same order. status is that of RESTORE_SCRIPT, or 'unknown' (with a reason) for an item that PowerShell did not report on.
+// A path may be in the list only once, and no item may be inside another one.
+function restoreNow(items, { script = RESTORE_SCRIPT, timeoutMs = 60 * 1000 + items.length * 1000 } = {}) {
   if (!config.isWindows) throw new FcError('Restoring from the Recycle Bin works only on Windows.');
+  const encode = (p) => Buffer.from(p, 'utf16le').toString('base64');
+  const wanted = items.map((item) => ({ ...item, path: path.resolve(item.path) }));
+  const input = wanted.map(({ path: p, stamp, time }) => `${encode(p)} ${stamp?.mtimeMs ?? '-'} ${stamp?.size ?? '-'} ${time || 0}`).join('\n') + '\n';
   let output;
+  let failure;
   try {
     output = childProcess.execFileSync(config.powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
-      env: { ...process.env, FC_RESTORE: full, FC_RESTORE_MTIME: String(stamp?.mtimeMs ?? ''), FC_RESTORE_SIZE: String(stamp?.size ?? ''), FC_RESTORE_TIME: String(time || 0) },
+      env: { ...process.env, FC_RESTORE: '1' },
+      input,
       encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 60 * 1000,
+      stdio: ['pipe', 'pipe', 'ignore'],
+      timeout: timeoutMs,
+      maxBuffer: 64 * 1024 * 1024,
     });
   } catch (err) {
     if (err.status === 75) throw new FcError('Cannot restore from the Recycle Bin outside an interactive session.');
-    throw new FcError(`Could not restore from the Recycle Bin: ${full} (${err.code ?? `PowerShell exit code ${err.status}`})`);
+    if (err.status === 76) throw new FcError('Could not open the Recycle Bin, so nothing was restored.');
+    // Even if it ended midway, the results of the items already reported are used.
+    output = String(err.stdout ?? '');
+    failure = String(err.code ?? `PowerShell exit code ${err.status}`);
   }
-  const status = String(output).trim().split(/\r?\n/).pop();
-  const answer = RESTORE_STATUS.has(status) ? status : 'failed';
-  if (answer === 'ok') journal.record('restore', { path: full });
-  return { status: answer };
+  const statuses = new Map();
+  for (const line of output.split(/\r?\n/)) {
+    const match = /^(\w+) ([A-Za-z0-9+/=]+)$/.exec(line.trim());
+    if (match && RESTORE_STATUS.has(match[1])) statuses.set(match[2], match[1]);
+  }
+  return wanted.map(({ path: p }) => {
+    const status = statuses.get(encode(p));
+    if (status === 'ok') journal.record('restore', { path: p });
+    return status === undefined ? { path: p, status: 'unknown', reason: failure ?? 'PowerShell did not report a result' } : { path: p, status };
+  });
 }
 
 const RECYCLE_FOLDERS_SCRIPT = String.raw`${PS_START}try { Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; using System.Text; using Microsoft.Win32.SafeHandles;

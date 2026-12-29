@@ -14,6 +14,22 @@ const { fakeRecycleFiles } = require('./fakeRecycleFiles');
 // the script itself runs with real PowerShell in test/restore.test.js.
 const bin = new Map();
 let heldFiles = 0;
+// The number of items of each restore run, and the paths Windows refuses to restore.
+const restoreRuns = [];
+const refused = new Set();
+function restoreOne(target, mtime, size) {
+  const kept = bin.get(target);
+  if (!kept) return 'notfound';
+  if (mtime !== '-' && (mtime !== String(kept.stamp.mtimeMs) || size !== String(kept.stamp.size ?? '-'))) return 'other';
+  if (refused.has(target) || fs.existsSync(target)) return 'failed';
+  if (kept.folders) {
+    fs.mkdirSync(target);
+    for (const sub of kept.folders) fs.mkdirSync(sub, { recursive: true });
+  } else if (kept.held) fs.renameSync(kept.held, target);
+  else fs.writeFileSync(target, kept.content);
+  bin.delete(target);
+  return 'ok';
+}
 const realExecFileSync = childProcess.execFileSync;
 function folders(dir) {
   return fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(e.parentPath, e.name));
@@ -23,16 +39,12 @@ test.mock.method(childProcess, 'execFileSync', (file, args, options) => {
   const state = volumeStateAnswer(env, () => 'True|Fixed\r\n');
   if (state !== undefined) return state;
   if (env.FC_RESTORE !== undefined) {
-    const kept = bin.get(env.FC_RESTORE);
-    if (!kept) return 'notfound\r\n';
-    if (env.FC_RESTORE_MTIME && (env.FC_RESTORE_MTIME !== String(kept.stamp.mtimeMs) || env.FC_RESTORE_SIZE !== String(kept.stamp.size ?? ''))) return 'other\r\n';
-    if (kept.folders) {
-      fs.mkdirSync(env.FC_RESTORE);
-      for (const sub of kept.folders) fs.mkdirSync(sub, { recursive: true });
-    } else if (kept.held) fs.renameSync(kept.held, env.FC_RESTORE);
-    else fs.writeFileSync(env.FC_RESTORE, kept.content);
-    bin.delete(env.FC_RESTORE);
-    return 'ok\r\n';
+    const lines = options.input.split('\n').filter(Boolean);
+    restoreRuns.push(lines.length);
+    return lines.map((line) => {
+      const [id, mtime, size] = line.split(' ');
+      return `${restoreOne(Buffer.from(id, 'base64').toString('utf16le'), mtime, size)} ${id}\r\n`;
+    }).join('');
   }
   if (env.FC_RECYCLE_FILES !== undefined) {
     return fakeRecycleFiles(options, (target) => bin.set(target, { stamp: journal.stampOf(target), content: fs.readFileSync(target) }));
@@ -77,6 +89,8 @@ function setup() {
   const before = process.env.FCTL_JOURNAL_DIR;
   process.env.FCTL_JOURNAL_DIR = journals;
   bin.clear();
+  restoreRuns.length = 0;
+  refused.clear();
   test.after(() => {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(journals, { recursive: true, force: true });
@@ -703,4 +717,67 @@ test('an rm that stops leaves no file pending in the journal (#475)', () => {
   const outcomes = Object.fromEntries(read.outcomes.map((update) => [path.basename(read.removal.items[update.index].path), update.outcome]));
   assert.deepStrictEqual(outcomes, { '1.txt': 'removed', '2.txt': 'removed', '3.txt': 'failed', '4.txt': 'removed', '5.txt': 'failed', '6.txt': 'failed' });
   assert.deepStrictEqual(tree(dir).filter((line) => line.startsWith('f ')).length, 3);
+});
+
+// Sends files to the fake Recycle Bin with one rm.
+function removed(dir, names) {
+  make(dir, names);
+  const paths = names.map((name) => path.join(dir, name));
+  run('rm', ...paths);
+  return paths;
+}
+
+test('undo restores in batches of 100 with progress lines, and the preview has none (#474)', () => {
+  const dir = setup();
+  const paths = removed(dir, Array.from({ length: 230 }, (_, i) => `f${i}.txt`));
+  const lines = [];
+  const progress = (line) => lines.push(line);
+  execute(['undo', '--dry-run'], { progress });
+  assert.deepStrictEqual([restoreRuns, lines], [[], []]);
+  const outcome = execute(['undo'], { progress });
+  assert.strictEqual(outcome.failure, undefined);
+  assert.deepStrictEqual(restoreRuns, [100, 100, 30]);
+  assert.ok(paths.every((p) => fs.existsSync(p)));
+  assert.strictEqual(lines.length, 233);
+  assert.strictEqual(lines[0], 'Restoring 100 items from the Recycle Bin...');
+  assert.strictEqual(lines[1], `1/230 Restore from the Recycle Bin: ${paths[229]}`);
+  assert.strictEqual(lines.at(-1), `230/230 Restore from the Recycle Bin: ${paths[0]}`);
+});
+
+test('each step of a batch is marked from its own result, and a second undo sends only the rest (#474)', () => {
+  const dir = setup();
+  const [ok, emptied, stuck, taken, last] = removed(dir, ['ok.txt', 'emptied.txt', 'stuck.txt', 'taken.txt', 'last.txt']);
+  const { id, file } = listRuns()[0];
+  const kept = bin.get(emptied);
+  bin.delete(emptied);
+  refused.add(stuck);
+  fs.writeFileSync(taken, 'a new file');
+  // A progress display that fails changes nothing.
+  const outcome = execute(['undo'], { progress: () => { throw new Error('closed'); } });
+  assert.ok(outcome.failure);
+  assert.deepStrictEqual(restoreRuns, [4]);
+  // The report keeps the order of the steps, last first.
+  const reported = outcome.report.split('\n').slice(1, -1);
+  [/^Restore .*last\.txt$/, /^\[mismatch\] .*taken\.txt exists again/, /^\[mismatch\] .*stuck\.txt is in the Recycle Bin, but/, /^\[mismatch\] .*emptied\.txt is not in the Recycle Bin/, /^Restore .*ok\.txt$/]
+    .forEach((pattern, i) => assert.match(reported[i], pattern));
+  assert.strictEqual(fs.readFileSync(taken, 'utf8'), 'a new file');
+  const read = journal.readJournal(file);
+  assert.deepStrictEqual(read.steps.filter((step) => read.reversed.has(step.seq)).map((step) => step.path).sort(), [last, ok].sort());
+  assert.strictEqual(read.undone, false);
+  bin.set(emptied, kept);
+  refused.clear();
+  fs.rmSync(taken);
+  assert.strictEqual(run('undo', `--run=${id}`).failure, undefined);
+  assert.deepStrictEqual(restoreRuns, [4, 3]);
+  assert.strictEqual(journal.readJournal(file).undone, true);
+});
+
+test('an item inside a folder of the same batch is restored after the folder (#474)', () => {
+  const dir = setup();
+  make(dir, ['sub/a.txt', 'b.txt']);
+  run('rm', path.join(dir, 'b.txt'), path.join(dir, 'sub', 'a.txt'), path.join(dir, 'sub'));
+  const outcome = run('undo');
+  assert.strictEqual(outcome.failure, undefined);
+  assert.deepStrictEqual(tree(dir), ['d sub', 'f b.txt', 'f sub/a.txt']);
+  assert.deepStrictEqual(restoreRuns, [1, 2]);
 });

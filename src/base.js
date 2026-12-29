@@ -222,6 +222,17 @@ function performEach(items, dryRun, action, onProgress) {
   return done;
 }
 
+// The progress callback to use inside a command: a progress display that fails never changes what the command does or reports. Without a callback it is undefined.
+function safeProgress(sink) {
+  return sink && ((line) => {
+    try {
+      sink(line);
+    } catch {
+      // ignored
+    }
+  });
+}
+
 module.exports = {
   FcError,
   config,
@@ -241,6 +252,7 @@ module.exports = {
   pathKey,
   perform,
   performEach,
+  safeProgress,
   withHandled,
   realKey,
   rejectBareDeviceArgs,

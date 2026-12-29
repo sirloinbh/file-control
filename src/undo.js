@@ -6,6 +6,7 @@
 // - A step is reversed only when the item is still as the journal left it (a file keeps its size and modification time). Otherwise the step is reported as a mismatch and not touched.
 // - Nothing is overwritten: a move goes back only if the old name is free, and a restore from the Recycle Bin only if the original path is free.
 // - A restore from the Recycle Bin takes only the version that the step sent there (same size and modification time), not another one deleted from the same path (#467).
+// - Restores that follow each other go to PowerShell in batches (#474). Each step is still marked from its own result.
 // - A file that a step created is sent to the Recycle Bin, not deleted. A folder is removed only when it is empty.
 // - A move to another drive (a copy step and the delete of its source) goes back as one move: the item is copied back first and only then removed from the other drive (#455).
 //   A copy whose original is gone is never removed, because it may be the only one left.
@@ -15,15 +16,19 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { FcError } = require('./commands');
+const { FcError, safeProgress } = require('./base');
 const { asidePath, copyAcross } = require('./fsOps');
 const { remove } = require('./recycle');
 const { restoreFromRecycleBin } = require('./recycle');
+const { hold } = require('./recycleGate');
 const { moveWithoutOverwrite } = require('./safeMove');
 const journal = require('./journal');
 const { protectedPathReason } = require('./ui/protectedPath');
 
 const LIST_LIMIT = 20;
+
+// The number of items restored with one PowerShell run, the same as for a removal (FILE_BATCH in src/recycle.js).
+const RESTORE_BATCH = 100;
 
 const exists = (p) => Boolean(fs.lstatSync(p, { throwIfNoEntry: false }));
 
@@ -223,7 +228,19 @@ function reverseCrossMove(step, view) {
   return done(`Move back: ${step.to} -> ${step.from}${note}`);
 }
 
-// The reverse of one step. In a preview it only says what it would do, through the overlay of the earlier planned steps.
+// What became of a recycle step, from the result of its own item in a batch of restoreFromRecycleBin.
+function restoreOutcome(step, { status, reason }) {
+  const note = step.stamp === undefined ? ' (the journal has no size and time for it, so this is the version deleted last from that path; check that it is the right one)' : '';
+  if (status === 'ok') return done(`Restore from the Recycle Bin: ${step.path}${note}`);
+  if (step.pending && (status === 'other' || status === 'notfound')) return irreversible(`${step.path}: the run was killed, and this file is neither in place nor in the Recycle Bin. It may have been moved or deleted after the run`);
+  if (status === 'other') return mismatch(`${step.path}: the Recycle Bin only has other versions deleted from that path, so nothing was restored`);
+  if (status === 'ambiguous') return mismatch(`${step.path}: the Recycle Bin has several versions that fit this step equally well, so nothing was restored; restore the right one by hand`);
+  if (status === 'unknown') return mismatch(`It is unknown whether ${step.path} was restored from the Recycle Bin (${reason}). Check the folder and the Recycle Bin`);
+  if (status === 'failed') return mismatch(`${step.path} is in the Recycle Bin, but Windows did not restore it; restore it by hand`);
+  return mismatch(`${step.path} is not in the Recycle Bin any more (emptied or restored by hand), so it could not be restored`);
+}
+
+// The reverse of one step. A recycle step that can be restored gives the status 'restore', and undo() does the restore. In a preview it only says what it would do, through the overlay of the earlier planned steps.
 function reverse(step, view, crossMove = false) {
   // A journal is a file in a folder, so whatever it names is checked before anything is touched: only full local paths, and nothing that is,
   // or through a link or a short name leads, into a protected place.
@@ -274,14 +291,8 @@ function reverse(step, view, crossMove = false) {
       if (view.exists(step.path)) return mismatch(`${step.path} exists again, so nothing was restored from the Recycle Bin (undo never overwrites)`);
       if (!view.parentExists(step.path)) return mismatch(`The folder ${path.dirname(step.path)} no longer exists, so ${step.path} was not restored`);
       if (view.dryRun) return done(`Restore from the Recycle Bin${step.pending ? ', if it is there' : ''}: ${step.path}`);
-      const { status } = restoreFromRecycleBin(step.path, { stamp: step.stamp, time: Date.parse(step.time) });
-      const note = step.stamp === undefined ? ' (the journal has no size and time for it, so this is the version deleted last from that path; check that it is the right one)' : '';
-      if (status === 'ok') return done(`Restore from the Recycle Bin: ${step.path}${note}`);
-      if (step.pending && (status === 'other' || status === 'notfound')) return irreversible(`${step.path}: the run was killed, and this file is neither in place nor in the Recycle Bin. It may have been moved or deleted after the run`);
-      if (status === 'other') return mismatch(`${step.path}: the Recycle Bin only has other versions deleted from that path, so nothing was restored`);
-      if (status === 'ambiguous') return mismatch(`${step.path}: the Recycle Bin has several versions that fit this step equally well, so nothing was restored; restore the right one by hand`);
-      if (status === 'failed') return mismatch(`${step.path} is in the Recycle Bin, but Windows did not restore it; restore it by hand`);
-      return mismatch(`${step.path} is not in the Recycle Bin any more (emptied or restored by hand), so it could not be restored`);
+      // The caller restores it together with its neighbours and settles it with restoreOutcome.
+      return { status: 'restore' };
     }
     case 'restore':
       return irreversible(`${step.path} was restored from the Recycle Bin by an undo; delete it again by hand if you do not want it`);
@@ -292,10 +303,16 @@ function reverse(step, view, crossMove = false) {
   }
 }
 
+const failedStep = (err, step) => mismatch(err instanceof FcError ? err.message : `Could not reverse step ${step.seq}: ${err.code ?? err.message}`);
+
+// The report line of one step.
+const stepLine = (step, dryRun) => `${step.status === 'done' ? (dryRun ? '[Preview] ' : '') : `[${step.status}] `}${step.message}`;
+
 // It reverses one run. Returns { run, dryRun, steps: [{ seq, op, status, message }], undone }.
 // status: done, mismatch (state changed, not touched), irreversible (cannot be reversed), skipped (already reversed by an earlier undo).
-// Each reversed step is written into the journal right away, so a crash in the middle keeps what was done.
-function undo({ id, dryRun = false, dir = journal.journalDir() } = {}) {
+// Each reversed step is written into the journal right away (a batch of restores right after its PowerShell run), so a crash in the middle keeps what was done.
+// If onProgress(line) is given, a real run of several steps passes on one line per step, and one before each batch of restores (#474).
+function undo({ id, dryRun = false, dir = journal.journalDir(), onProgress } = {}) {
   const run = pickRun(id, dir);
   const read = journal.readJournal(run.file);
   if (read.undone) throw new FcError(`The run ${run.id} was already undone.`);
@@ -306,24 +323,68 @@ function undo({ id, dryRun = false, dir = journal.journalDir() } = {}) {
   const moves = crossMoves(read.run, read.steps);
   const pairedDeletes = new Set(moves.values());
   // The pending items belong to the batch that was cut off, so they come after every recorded step.
-  for (const step of [...read.steps, ...pendingRemovals(read)].reverse()) {
+  const steps = [...read.steps, ...pendingRemovals(read)].reverse();
+  const total = steps.filter((step) => !read.reversed.has(step.seq) && !pairedDeletes.has(step)).length;
+  const progress = dryRun || total < 2 ? undefined : safeProgress(onProgress);
+  let settled = 0;
+  const settle = (step, result, outcome) => {
+    Object.assign(result, outcome);
+    settled += 1;
+    if (outcome.status !== 'mismatch') {
+      if (dryRun) view.plan(moves.has(step) ? { ...step, op: 'move' } : step);
+      else journal.markUndone(run.file, [step, moves.get(step)].filter(Boolean).map((s) => s.seq), false);
+    }
+    progress?.(`${settled}/${total} ${stepLine(result, dryRun)}`);
+  };
+  // The recycle steps that wait to be restored together: { step, result }. Their results already have their place in the report.
+  let batch = [];
+  const flush = () => {
+    const waiting = batch;
+    batch = [];
+    if (waiting.length === 0) return;
+    if (waiting.length > 1) progress?.(`Restoring ${waiting.length} items from the Recycle Bin...`);
+    // The marks are written in the same hold, so a stop from the UI ends the job with the journal complete (#464).
+    hold(() => {
+      let answers;
+      let error;
+      try {
+        answers = restoreFromRecycleBin(waiting.map(({ step }) => ({ path: step.path, stamp: step.stamp, time: Date.parse(step.time) })));
+      } catch (err) {
+        error = err;
+      }
+      waiting.forEach(({ step, result }, i) => settle(step, result, error ? failedStep(error, step) : restoreOutcome(step, answers[i])));
+    });
+  };
+  // Whether the batch holds the same path as p or a folder above it. Then what is at p is known only after the batch.
+  const dependsOnBatch = (p) => {
+    if (batch.length === 0 || !journal.isLocalPath(p)) return false;
+    const waiting = new Set(batch.map(({ step }) => path.resolve(step.path).toLowerCase()));
+    for (let at = path.resolve(p).toLowerCase(); ; at = path.dirname(at)) {
+      if (waiting.has(at)) return true;
+      if (at === path.dirname(at)) return false;
+    }
+  };
+  for (const step of steps) {
     if (read.reversed.has(step.seq)) {
       results.push({ seq: step.seq, op: step.op, status: 'skipped', message: `Step ${step.seq} was already reversed` });
       continue;
     }
     // The delete half of a move to another drive is reversed together with its copy step, which comes next.
     if (pairedDeletes.has(step)) continue;
+    // Any other step may depend on what the batch puts back.
+    if (step.op !== 'recycle' || batch.length === RESTORE_BATCH || dependsOnBatch(step.path)) flush();
     let outcome;
     try {
       outcome = reverse(step, view, moves.has(step));
     } catch (err) {
-      outcome = mismatch(err instanceof FcError ? err.message : `Could not reverse step ${step.seq}: ${err.code ?? err.message}`);
+      outcome = failedStep(err, step);
     }
-    results.push({ seq: step.seq, op: step.op, ...outcome });
-    if (outcome.status === 'mismatch') continue;
-    if (dryRun) view.plan(moves.has(step) ? { ...step, op: 'move' } : step);
-    else journal.markUndone(run.file, [step, moves.get(step)].filter(Boolean).map((s) => s.seq), false);
+    const result = { seq: step.seq, op: step.op };
+    results.push(result);
+    if (outcome.status === 'restore') batch.push({ step, result });
+    else settle(step, result, outcome);
   }
+  flush();
   const clean = results.every((r) => r.status !== 'mismatch');
   if (!dryRun && clean) journal.markUndone(run.file, [], true);
   return { run, dryRun, steps: results, undone: !dryRun && clean };
@@ -331,7 +392,7 @@ function undo({ id, dryRun = false, dir = journal.journalDir() } = {}) {
 
 function formatUndo(result) {
   const count = (status) => result.steps.filter((s) => s.status === status).length;
-  const lines = result.steps.map((s) => `${s.status === 'done' ? (result.dryRun ? '[Preview] ' : '') : `[${s.status}] `}${s.message}`);
+  const lines = result.steps.map((s) => stepLine(s, result.dryRun));
   const head = `${result.dryRun ? 'Plan to undo' : 'Undo of'} run ${result.run.id} (${result.run.command}, ${result.run.startedAt})`;
   const tail = `${count('done')} ${result.dryRun ? 'would be reversed' : 'reversed'}, ${count('mismatch')} not touched because the state changed, ${count('irreversible')} cannot be reversed${count('skipped') ? `, ${count('skipped')} already reversed earlier` : ''}.`;
   return [head, ...lines, tail].join('\n');

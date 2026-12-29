@@ -1,7 +1,8 @@
 'use strict';
 
-// Runs the real restore script (RESTORE_SCRIPT) with real PowerShell on a fake Recycle Bin inside a temporary folder (#467).
+// Runs the real restore script (RESTORE_SCRIPT) with real PowerShell on a fake Recycle Bin inside a temporary folder (#467, #474).
 // Only the line that opens the real Recycle Bin is replaced, by a list of objects that point to $R and $I files the test wrote.
+// The original path of each item is in a $N file beside it. Each listing of the fake bin adds a line to listed.txt.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -14,30 +15,32 @@ const journal = require('../src/journal');
 const skip = process.platform !== 'win32' && 'PowerShell';
 const OPEN = '$bin = (New-Object -ComObject Shell.Application).NameSpace(10)';
 const FAKE = String.raw`$items = @(foreach ($r in [IO.Directory]::GetFileSystemEntries($env:FC_FAKE_BIN, '$R*')) {
-  $o = [pscustomobject]@{ Path = $r; Name = [IO.Path]::GetFileName($env:FC_RESTORE) }
+  $from = [IO.File]::ReadAllText($r.Replace('$R', '$N'))
+  $o = [pscustomobject]@{ Path = $r; Name = [IO.Path]::GetFileName($from); From = $from }
   $o | Add-Member ScriptMethod ExtendedProperty { param($n)
-    if ($n -eq 'System.Recycle.DeletedFrom') { return [IO.Path]::GetDirectoryName($env:FC_RESTORE) }
+    if ($n -eq 'System.Recycle.DeletedFrom') { return [IO.Path]::GetDirectoryName($this.From) }
     return [DateTime]::FromFileTimeUtc([BitConverter]::ToInt64([IO.File]::ReadAllBytes($this.Path.Replace('$R', '$I')), 16)) }
-  $o | Add-Member ScriptMethod InvokeVerb { param($v) Move-Item -LiteralPath $this.Path -Destination $env:FC_RESTORE }
+  $o | Add-Member ScriptMethod InvokeVerb { param($v) if ($this.From -notlike '*stuck*') { Move-Item -LiteralPath $this.Path -Destination $this.From } }
   $o })
 $bin = [pscustomobject]@{}
-$bin | Add-Member ScriptMethod Items { return $items }`;
+$bin | Add-Member ScriptMethod Items { [IO.File]::AppendAllText($env:FC_FAKE_BIN + '\listed.txt', 'x'); return $items }`;
 assert.strictEqual(RESTORE_SCRIPT.split(OPEN).length, 2);
 const script = RESTORE_SCRIPT.replace(OPEN, () => FAKE);
 
 const T0 = Date.parse('2026-05-01T10:00:00Z');
 
-// versions: [{ content (a file) or folder: true, mtime, deleted }]. Returns the original path, a restore function and the stamps of the versions.
+// versions: [{ content (a file) or folder: true, mtime, deleted, as (another original name) }]. Returns the folder, the original path, a restore function for one item, one for several, and the stamps of the versions.
 function setup(name, versions) {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-restore-467-')));
   test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
-  const stamps = versions.map(({ content, folder, mtime, deleted }, i) => {
+  const stamps = versions.map(({ content, folder, mtime, deleted, as = name }, i) => {
     const item = path.join(bin, `$R${i}ABCDE${path.extname(name)}`);
     if (folder) fs.mkdirSync(item);
     else fs.writeFileSync(item, content);
     fs.utimesSync(item, new Date(mtime), new Date(mtime));
+    fs.writeFileSync(item.replace('$R', '$N'), path.join(dir, as));
     if (deleted !== undefined) {
       const info = Buffer.alloc(28);
       info.writeBigInt64LE(2n, 0);
@@ -47,15 +50,16 @@ function setup(name, versions) {
     return journal.stampOf(item);
   });
   const target = path.join(dir, name);
-  const restore = (options) => {
+  const restoreAll = (items, options) => {
     process.env.FC_FAKE_BIN = bin;
     try {
-      return restoreFromRecycleBin(target, { ...options, script }).status;
+      return restoreFromRecycleBin(items, { script, ...options });
     } finally {
       delete process.env.FC_FAKE_BIN;
     }
   };
-  return { target, stamps, restore };
+  const restore = (options) => restoreAll([{ path: target, ...options }])[0].status;
+  return { dir, bin, target, stamps, restore, restoreAll };
 }
 
 test('of two deleted versions the one with the recorded size and time comes back', { skip }, () => {
@@ -92,4 +96,31 @@ test('a folder is compared by its time, and an item without a stamp comes back a
   assert.strictEqual(fs.readFileSync(old.target, 'utf8'), 'two');
   const none = setup('a.txt', []);
   assert.strictEqual(none.restore({ stamp: { size: 1, mtimeMs: T0 }, time: T0 }), 'notfound');
+});
+
+test('a batch lists the bin once and gives each item its own result (#474)', { skip }, () => {
+  const file = (as, content) => ({ as, content, mtime: T0, deleted: T0 + 1000 });
+  const names = ['one.txt', "it's [2] 한글.txt", 'gone.txt', 'stuck.txt', 'taken.txt', 'changed.txt', 'last.txt'];
+  const { dir, bin, stamps, restoreAll } = setup('x.txt', [file(names[0], 'one'), file(names[1], 'two'), file('unrelated.txt', 'no'), file(names[3], 'stuck'), file(names[4], 'binned'), file(names[5], 'other version'), file(names[6], 'last')]);
+  fs.writeFileSync(path.join(dir, 'taken.txt'), 'there already');
+  const items = names.map((name, i) => ({ path: path.join(dir, name), stamp: name === 'changed.txt' ? { size: 1, mtimeMs: T0 } : stamps[i], time: T0 + 1000 }));
+  const results = restoreAll(items);
+  assert.deepStrictEqual(results.map((r) => r.path), items.map((item) => item.path));
+  assert.deepStrictEqual(results.map((r) => r.status), ['ok', 'ok', 'notfound', 'failed', 'failed', 'other', 'ok']);
+  assert.strictEqual(fs.readFileSync(path.join(bin, 'listed.txt'), 'utf8'), 'x');
+  assert.deepStrictEqual([0, 1, 4, 6].map((i) => fs.readFileSync(path.join(dir, names[i]), 'utf8')), ['one', 'two', 'there already', 'last']);
+  for (const i of [2, 3, 5]) assert.ok(!fs.existsSync(path.join(dir, names[i])));
+  assert.deepStrictEqual(restoreAll([]), []);
+});
+
+test('when PowerShell ends midway, the reported items keep their result and the others are unknown (#474)', { skip }, () => {
+  const file = (as) => ({ as, content: as, mtime: T0, deleted: T0 + 1000 });
+  const { dir, stamps, restoreAll } = setup('x.txt', [file('one.txt'), file('two.txt')]);
+  const items = ['one.txt', 'two.txt'].map((name, i) => ({ path: path.join(dir, name), stamp: stamps[i], time: T0 }));
+  const end = '  [Console]::Out.Flush()';
+  assert.strictEqual(script.split(end).length, 2);
+  const results = restoreAll(items, { script: script.replace(end, () => end + '; exit 5') });
+  assert.deepStrictEqual(results.map((r) => r.status), ['ok', 'unknown']);
+  assert.match(results[1].reason, /exit code 5/);
+  assert.throws(() => restoreAll(items, { script: 'exit 75' }), /outside an interactive session/);
 });
