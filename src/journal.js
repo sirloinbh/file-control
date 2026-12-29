@@ -13,6 +13,7 @@
 //      recycle { path, stamp } (the stamp is what the item was right before it went, see stampOf), delete { path } (permanent).
 // A move to another drive is two steps: copy { from, to, moved: true } and then delete { path: from }. Undo reverses the two as one move (#455).
 // partial: true on that delete means the source was only partly deleted, so `to` is the only complete copy (#463).
+// partial: true on any other step means the command failed in the middle of it: the copy or the output is not complete, or a folder was only partly deleted (#466).
 // A move with replaced:true overwrote an existing item (the old content is gone). create/write/copy with existed:true changed something that was already there,
 // so a reverse replay must not delete it. Fields named source may be relative; every other path is absolute.
 //

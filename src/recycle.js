@@ -9,7 +9,7 @@ const { BARE_DEVICE_NAME } = require('./windowsNames');
 const journal = require('./journal');
 const { hold } = require('./recycleGate');
 const { withSidecarPaths } = require('./sidecar');
-const { config, FcError, claim, ensureItemExists, entryKey, isSameOrUnder, pathKey, perform, realKey, rejectBareDeviceArgs } = require('./base');
+const { config, FcError, claim, ensureItemExists, entryKey, isSameOrUnder, pathKey, perform, performEach, realKey, rejectBareDeviceArgs } = require('./base');
 
 // Among the items directly inside the folders given under the target, it returns, as a Map of { relative path from the target -> attribute bits }, those that have the hidden (2) or system (4) attribute (#65).
 // Node cannot read file attributes, so it calls PowerShell once. Which folders to look at is the folder list that walk decided (relative paths, '' for the target itself).
@@ -749,6 +749,19 @@ function permanentDeleteReason(state, size, fallback = UNKNOWN_RECYCLE_LIMIT) {
   return size >= fallback ? 'because it is 1GB or larger and the Recycle Bin maximum size could not be checked, so it could be permanently deleted' : null;
 }
 
+function deletePermanently(target) {
+  const isFolder = fs.lstatSync(target).isDirectory();
+  try {
+    fs.rmSync(target, { recursive: true, force: true });
+  } catch (err) {
+    // A file is still whole then, but some items of a folder can be gone already (#466).
+    if (!isFolder) throw err;
+    journal.record('delete', { path: target, partial: true });
+    throw new FcError(`Could not fully delete ${target} (${err.code ?? err.message}). Some items in it may be deleted permanently already.`);
+  }
+  journal.record('delete', { path: target });
+}
+
 // If checkVolume is true, before deleting (including the preview) it looks at the volume's Recycle Bin setting and size for every target, and if any target would be deleted permanently,
 // it deletes nothing and refuses (#81). On a real delete, the Recycle Bin move script looks once more right before deleting.
 // Callers that already made the same judgment (remove-broken and so on) call it with false so that PowerShell is not started once more.
@@ -791,14 +804,11 @@ function remove(targets, { permanent = false, dryRun = false, checkVolume = true
     if (dryRun) claim(planned, target);
     return { target, recycleAs };
   });
-  return checked.map(({ target, recycleAs }) => {
+  return performEach(checked, dryRun, ({ target, recycleAs }) => {
     // If an earlier target contained this target and it was already deleted (rm a a/b), it reports that it does not exist, as before.
     if (!dryRun) ensureItemExists(target);
     if (permanent) {
-      return perform(`Delete permanently: ${target}`, dryRun, () => {
-        fs.rmSync(target, { recursive: true, force: true });
-        journal.record('delete', { path: target });
-      });
+      return perform(`Delete permanently: ${target}`, dryRun, () => deletePermanently(target));
     }
     return perform(`Move to the Recycle Bin: ${target}`, dryRun, () => moveToRecycleBin(recycleAs, { permanentHint }));
   });

@@ -4,7 +4,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { config, FcError, checkOverwrite, ensureCanMakeDir, ensureExists, ensureFree, ensureItemExists, ensureNotIntoSelf, ensureParentDir, entryKey, exists, isSameOrUnder, lexists, overwriteNote, pathKey, perform, realKey, rejectHardLinkedWrite, rejectNewDeviceName, targetNote } = require('./base');
+const { config, FcError, checkOverwrite, ensureCanMakeDir, ensureExists, ensureFree, ensureItemExists, ensureNotIntoSelf, ensureParentDir, entryKey, exists, isSameOrUnder, lexists, overwriteNote, pathKey, perform, performEach, realKey, rejectHardLinkedWrite, rejectNewDeviceName, targetNote } = require('./base');
 const { permanentRefusal, previewRefusal, remove } = require('./recycle');
 const journal = require('./journal');
 const { isVideoPath, sidecarMoves, sameItem: sameSidecarItem } = require('./sidecar');
@@ -480,19 +480,35 @@ function move(sources, dest, { force = false, dryRun = false, permanent = false,
   }
   rejectBatchOverlap(items);
   const planned = new Set();
-  const done = [];
-  for (const { src, target, shown } of items) {
+  return performEach(items, dryRun, ({ src, target, shown }) => {
     const where = permanent ? 'it is deleted permanently' : 'the old one goes to the Recycle Bin';
     const note = dryRun ? targetNote(planned, target, force, ` (replaces the whole existing folder; ${where})`, ` (overwrites; ${where})`, info) : '';
-    try {
-      done.push(perform(`Move: ${shown?.[0] ?? src} -> ${shown?.[1] ?? target}${note}`, dryRun, () => moveReplacing(src, target, { permanent })));
-    } catch (err) {
-      // The earlier items have already been moved, so just raising an error would not tell what was moved.
-      if (done.length === 0) throw err;
-      throw new FcError(`${err.message}\nItems already handled:\n${done.join('\n')}`);
+    return perform(`Move: ${shown?.[0] ?? src} -> ${shown?.[1] ?? target}${note}`, dryRun, () => moveReplacing(src, target, { permanent }));
+  });
+}
+
+// Copies one item of cp. A copy that fails into a new destination is removed again, as in a move to another drive. In an existing destination nothing can be put back, so the error and the journal say so (#466).
+function copyOne(src, target, force) {
+  const existed = lexists(target);
+  const madeFolders = missingFolders(path.dirname(target));
+  try {
+    fs.cpSync(src, target, { recursive: true, force });
+  } catch (err) {
+    const why = err.code ?? err.message;
+    if (existed) {
+      journal.record('copy', { from: src, to: target, existed, partial: true });
+      throw new FcError(`Could not copy all of ${src} -> ${target} (${why}). The destination was there before, and some files in it may already be added or replaced.`);
     }
+    try {
+      fs.rmSync(target, { recursive: true, force: true });
+      for (const folder of madeFolders.reverse()) if (lexists(folder)) fs.rmdirSync(folder);
+    } catch (cleanupErr) {
+      if (lexists(target)) journal.record('copy', { from: src, to: target, existed, partial: true });
+      throw new FcError(`Could not copy ${src} -> ${target} (${why}), and could not remove the incomplete copy (${cleanupErr.code ?? cleanupErr.message}). Delete it yourself.`);
+    }
+    throw err;
   }
-  return done;
+  journal.record('copy', { from: src, to: target, existed });
 }
 
 function copy(sources, dest, { force = false, dryRun = false, info } = {}) {
@@ -546,13 +562,9 @@ function copy(sources, dest, { force = false, dryRun = false, info } = {}) {
     }
   }
   const planned = new Set();
-  return items.map(({ src, target }) => {
+  return performEach(items, dryRun, ({ src, target }) => {
     const note = dryRun ? targetNote(planned, target, force, ' (merged into the folder, files with the same name are overwritten)', ' (overwrites)', info) : '';
-    return perform(`Copy: ${src} -> ${target}${note}`, dryRun, () => {
-      const existed = Boolean(fs.lstatSync(target, { throwIfNoEntry: false }));
-      fs.cpSync(src, target, { recursive: true, force });
-      journal.record('copy', { from: src, to: target, existed });
-    });
+    return perform(`Copy: ${src} -> ${target}${note}`, dryRun, () => copyOne(src, target, force));
   });
 }
 
