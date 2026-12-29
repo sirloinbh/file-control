@@ -638,3 +638,35 @@ test('when a sidecar cannot follow a rename --force, the error says where the re
   assert.strictEqual(run('undo').failure, undefined);
   assert.deepStrictEqual(tree(dir), ['f a.mp4', 'f a.srt', 'f b.mp4']);
 });
+
+test('links in a folder still lead to a file after a move to another drive and after its undo (#499)', (t) => {
+  const dir = setup();
+  const [one, two] = twoDrives(t, dir);
+  make(one, ['shared/x.txt', 'folder/a.txt', 'folder/in/b.txt', 'folder/in/deep/c.txt']);
+  const link = (target, name, type) => fs.symlinkSync(target, path.join(one, 'folder', name), type);
+  try {
+    link('a.txt', 'inside.txt', 'file');
+  } catch (err) {
+    if (err.code === 'EPERM') return t.skip('symbolic links cannot be made here');
+    throw err;
+  }
+  link(path.join('..', 'a.txt'), path.join('in', 'up.txt'), 'file');
+  link('in', 'inside-folder', 'dir');
+  link(path.join('..', 'folder', 'a.txt'), 'around.txt', 'file');
+  link(path.join('..', 'shared', 'x.txt'), 'outside.txt', 'file');
+  if (process.platform === 'win32') link(path.join(one, 'shared'), 'junction', 'junction');
+  const reads = { 'inside.txt': 'folder/a.txt', 'in/up.txt': 'folder/a.txt', 'inside-folder/b.txt': 'folder/in/b.txt', 'around.txt': 'folder/a.txt', 'outside.txt': 'shared/x.txt', ...(process.platform === 'win32' ? { 'junction/x.txt': 'shared/x.txt' } : {}) };
+  const check = (root) => {
+    for (const [name, content] of Object.entries(reads)) assert.strictEqual(fs.readFileSync(path.join(root, name), 'utf8'), content, name);
+    assert.strictEqual(fs.readlinkSync(path.join(root, 'inside.txt')), 'a.txt');
+    assert.strictEqual(path.normalize(fs.readlinkSync(path.join(root, 'in', 'up.txt'))), path.join('..', 'a.txt'));
+  };
+  check(path.join(one, 'folder'));
+  // The folder gets another name there.
+  run('mv', path.join(one, 'folder'), path.join(two, 'renamed'));
+  assert.ok(!fs.existsSync(path.join(one, 'folder')));
+  check(path.join(two, 'renamed'));
+  assert.strictEqual(run('undo').failure, undefined);
+  assert.ok(!fs.existsSync(path.join(two, 'renamed')));
+  check(path.join(one, 'folder'));
+});
