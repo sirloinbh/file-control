@@ -260,3 +260,117 @@ test('a file replaced by another file of the same size and time is not removed b
   assert.match(outcome.report, /\[mismatch\].*(replaced by another file|changed after the run)/);
   assert.strictEqual(fs.readFileSync(path.join(dir, 'c.txt'), 'utf8'), 'XXXXX');
 });
+
+// Two folders of one test act as two drives: a rename or a hard link between them fails with EXDEV, as Windows does.
+function twoDrives(t, dir) {
+  const [one, two] = ['one', 'two'].map((name) => path.join(dir, name));
+  fs.mkdirSync(one);
+  fs.mkdirSync(two);
+  const side = (p) => (p.startsWith(one + path.sep) ? 1 : p.startsWith(two + path.sep) ? 2 : 0);
+  for (const name of ['renameSync', 'linkSync']) {
+    const real = fs[name];
+    t.mock.method(fs, name, (from, to) => {
+      if (side(from) !== side(to)) throw Object.assign(new Error('cross-device'), { code: 'EXDEV' });
+      return real(from, to);
+    });
+  }
+  return [one, two];
+}
+
+// Rewrites the journal of the newest mv the way it was written before the moved flag (#455).
+function dropMovedFlag() {
+  const { file } = listRuns().find((r) => r.command === 'mv');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replaceAll(',"moved":true', ''));
+}
+
+for (const old of [false, true]) {
+  test(`undo moves a file, a folder and a video with sidecars back to the other drive${old ? ' (journal without the moved flag)' : ''} (#455)`, (t) => {
+    const dir = setup();
+    const [one, two] = twoDrives(t, dir);
+    make(one, ['a.txt', 'folder/in/b.txt', 'film.mp4', 'film.srt']);
+    const time = new Date('2020-01-02T03:04:05Z');
+    fs.utimesSync(path.join(one, 'a.txt'), time, time);
+    const before = tree(dir);
+    run('mv', path.join(one, 'a.txt'), path.join(one, 'folder'), path.join(one, 'film.mp4'), two);
+    const moved = tree(dir);
+    assert.ok(moved.includes('f two/a.txt') && moved.includes('f two/film.srt') && !moved.includes('f one/a.txt'));
+    if (old) dropMovedFlag();
+    const preview = run('undo', '--dry-run');
+    assert.match(preview.report, /4 would be reversed, 0 not touched because the state changed, 0 cannot be reversed/);
+    assert.deepStrictEqual(tree(dir), moved);
+    const outcome = run('undo');
+    assert.strictEqual(outcome.failure, undefined);
+    assert.match(outcome.report, /4 reversed, 0 not touched because the state changed, 0 cannot be reversed/);
+    assert.deepStrictEqual(tree(dir), before);
+    assert.strictEqual(fs.readFileSync(path.join(one, 'a.txt'), 'utf8'), 'a.txt');
+    assert.strictEqual(fs.statSync(path.join(one, 'a.txt')).mtimeMs, time.getTime());
+    assert.strictEqual(bin.size, 0, 'nothing went to the Recycle Bin');
+    // The undo is a run like any other, so it can be undone too.
+    run('undo', `--run=${listRuns().find((r) => r.command === 'undo').id}`);
+    assert.deepStrictEqual(tree(dir), moved);
+  });
+}
+
+test('undo of a cross-drive move keeps the destination when the source is back or the file changed, and can be retried (#455)', (t) => {
+  const dir = setup();
+  const [one, two] = twoDrives(t, dir);
+  make(one, ['a.txt', 'folder/b.txt']);
+  run('mv', path.join(one, 'a.txt'), path.join(one, 'folder'), two);
+  fs.writeFileSync(path.join(one, 'a.txt'), 'new file');
+  fs.mkdirSync(path.join(one, 'folder'));
+  const outcome = run('undo');
+  assert.ok(outcome.failure);
+  assert.match(outcome.report, /\[mismatch\].*folder exists again.*Keep/);
+  assert.doesNotMatch(outcome.report, /remove it yourself/);
+  assert.strictEqual(fs.readFileSync(path.join(one, 'a.txt'), 'utf8'), 'new file');
+  assert.ok(fs.existsSync(path.join(two, 'a.txt')) && fs.existsSync(path.join(two, 'folder', 'b.txt')));
+  assert.strictEqual(bin.size, 0);
+  fs.rmSync(path.join(one, 'a.txt'));
+  fs.rmdirSync(path.join(one, 'folder'));
+  assert.strictEqual(run('undo').failure, undefined);
+  assert.deepStrictEqual(tree(dir), ['d one', 'd one/folder', 'd two', 'f one/a.txt', 'f one/folder/b.txt']);
+});
+
+test('a copy back that fails midway leaves the destination whole and nothing at the old place (#455)', (t) => {
+  const dir = setup();
+  const [one, two] = twoDrives(t, dir);
+  make(one, ['folder/a.txt', 'folder/b.txt']);
+  run('mv', path.join(one, 'folder'), two);
+  const moved = tree(dir);
+  // A copy that ends without an error but misses a file is found by the check.
+  const cpSync = fs.cpSync;
+  const mock = t.mock.method(fs, 'cpSync', (from, to, options) => {
+    cpSync(from, to, options);
+    fs.rmSync(path.join(to, 'b.txt'));
+  });
+  assert.match(run('undo').report, /\[mismatch\].*not complete/);
+  assert.deepStrictEqual(tree(dir), moved);
+  mock.mock.mockImplementation(() => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }); });
+  assert.match(run('undo').report, /\[mismatch\].*ENOSPC/);
+  assert.deepStrictEqual(tree(dir), moved);
+});
+
+test('undo of cp keeps the copy when its original is gone (#455)', () => {
+  const dir = setup();
+  make(dir, ['a.txt']);
+  run('cp', path.join(dir, 'a.txt'), path.join(dir, 'c.txt'));
+  fs.rmSync(path.join(dir, 'a.txt'));
+  const outcome = run('undo');
+  assert.ok(outcome.failure);
+  assert.match(outcome.report, /\[mismatch\].*may be the only copy/);
+  assert.ok(fs.existsSync(path.join(dir, 'c.txt')));
+});
+
+test('undo of a cross-drive move says what is left when the other drive cannot be cleared (#455)', (t) => {
+  const dir = setup();
+  const [one, two] = twoDrives(t, dir);
+  make(one, ['a.txt']);
+  run('mv', path.join(one, 'a.txt'), two);
+  const rmSync = fs.rmSync;
+  t.mock.method(fs, 'rmSync', (p, options) => {
+    if (p === path.join(two, 'a.txt')) throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+    return rmSync(p, options);
+  });
+  assert.match(run('undo').report, /Move back: .*one.a\.txt is complete, but .*two.a\.txt could not be fully deleted \(EBUSY\)/);
+  assert.strictEqual(fs.readFileSync(path.join(one, 'a.txt'), 'utf8'), 'a.txt');
+});

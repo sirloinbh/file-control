@@ -191,22 +191,28 @@ function copyFolderTimes(src, dest) {
   }
 }
 
+// The copy half of a move to another drive: dest is a full copy of src, or it is removed again and the error is thrown. dest must not exist.
+function copyAcross(src, dest) {
+  // Because it moves by copying, it first refuses links that never end, the same as cp (#142). Nothing was copied, so the source and the target stay as they were.
+  rejectLoopingLinks(src, dest);
+  try {
+    fs.cpSync(src, dest, { recursive: true, preserveTimestamps: true });
+    copyFolderTimes(src, dest);
+  } catch (copyErr) {
+    fs.rmSync(dest, { recursive: true, force: true });
+    throw copyErr;
+  }
+}
+
 function moveOne(src, dest) {
   try {
     journal.rename(src, dest);
   } catch (err) {
     // When moving to another drive, rename does not work, so it deletes the original after copying.
     if (err.code !== 'EXDEV') throw err;
-    // Because it moves by copying, it first refuses links that never end, the same as cp (#142). Nothing was copied, so the source and the target stay as they were.
-    rejectLoopingLinks(src, dest);
-    try {
-      fs.cpSync(src, dest, { recursive: true, preserveTimestamps: true });
-      copyFolderTimes(src, dest);
-    } catch (copyErr) {
-      fs.rmSync(dest, { recursive: true, force: true });
-      throw copyErr;
-    }
-    journal.record('copy', { from: src, to: dest });
+    copyAcross(src, dest);
+    // moved: this copy is half of a move, so the source is going away and undo must never treat dest as a spare copy (#455).
+    journal.record('copy', { from: src, to: dest, moved: true });
     fs.rmSync(src, { recursive: true, force: true });
     journal.record('delete', { path: src });
   }
@@ -537,6 +543,7 @@ function copy(sources, dest, { force = false, dryRun = false, info } = {}) {
 module.exports = {
   asidePath,
   copy,
+  copyAcross,
   formatSize,
   freshPath,
   hasAncestorSameAs,

@@ -6,12 +6,15 @@
 // - A step is reversed only when the item is still as the journal left it (a file keeps its size and modification time). Otherwise the step is reported as a mismatch and not touched.
 // - Nothing is overwritten: a move goes back only if the old name is free, and a restore from the Recycle Bin only if the original path is free.
 // - A file that a step created is sent to the Recycle Bin, not deleted. A folder is removed only when it is empty.
+// - A move to another drive (a copy step and the delete of its source) goes back as one move: the item is copied back first and only then removed from the other drive (#455).
+//   A copy whose original is gone is never removed, because it may be the only one left.
 // - A step that cannot be reversed (a permanent delete, something a step replaced) is reported as irreversible, and does not stop the rest.
 // - What was reversed is written back into the journal, so a run is never reversed twice and a second try continues where the first stopped.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { FcError } = require('./commands');
+const { asidePath, copyAcross } = require('./fsOps');
 const { remove } = require('./recycle');
 const { restoreFromRecycleBin } = require('./recycle');
 const { moveWithoutOverwrite } = require('./safeMove');
@@ -133,8 +136,70 @@ const done = (message) => ({ status: 'done', message });
 const mismatch = (message) => ({ status: 'mismatch', message });
 const irreversible = (message) => ({ status: 'irreversible', message });
 
+// The copy steps of a run that are half of a move to another drive: Map { copy step -> its delete step, or undefined when the source was not (fully) deleted }.
+// Journals written before the moved flag are recognized by the later delete of the same path, or by the command (only mv copies this way).
+function crossMoves(run, steps) {
+  const pairs = new Map();
+  steps.forEach((step, i) => {
+    if (step.op !== 'copy') return;
+    const removal = steps.slice(i + 1).find((later) => later.op === 'delete' && later.path === step.from);
+    if (removal || step.moved || run.command === 'mv') pairs.set(step, removal);
+  });
+  return pairs;
+}
+
+// Throws unless copy holds what original holds: the same names, kinds and file sizes. What a link leads to is not compared.
+function checkCopy(original, copy) {
+  const from = fs.lstatSync(original);
+  const to = fs.lstatSync(copy, { throwIfNoEntry: false });
+  const same = to && (from.isSymbolicLink() || (from.isDirectory() ? to.isDirectory() : to.isFile() && to.size === from.size));
+  if (!same) throw new FcError(`The copy of ${original} is not complete, so nothing was moved back`);
+  if (from.isDirectory()) for (const name of fs.readdirSync(original)) checkCopy(path.join(original, name), path.join(copy, name));
+}
+
+// Moves an item back to the drive it came from, without overwriting. It returns a note for the report ('' when all went well).
+// The copy is made under a temporary name beside the old place, so a copy that fails or is cut off never looks like the item itself, and the old name is taken only by a complete copy.
+function moveBackAcross(step) {
+  try {
+    // The two places can be on one drive now (a drive that was mounted elsewhere).
+    if (!moveWithoutOverwrite(step.to, step.from)) throw new FcError(`${step.from} exists again, so ${step.to} was not moved back`);
+    return '';
+  } catch (err) {
+    if (err.code !== 'EXDEV') throw err;
+  }
+  const temporary = asidePath(step.from);
+  copyAcross(step.to, temporary);
+  try {
+    checkCopy(step.to, temporary);
+    const why = unchanged(step, step.to, { dryRun: false });
+    if (why) throw new FcError(`${step.to}: ${why}, so it was not moved back to ${step.from}`);
+    if (!journal.quiet(() => moveWithoutOverwrite(temporary, step.from))) throw new FcError(`${step.from} exists again, so ${step.to} was not moved back`);
+  } catch (err) {
+    fs.rmSync(temporary, { recursive: true, force: true });
+    throw err;
+  }
+  journal.record('copy', { from: step.to, to: step.from, moved: true });
+  try {
+    fs.rmSync(step.to, { recursive: true, force: true });
+  } catch (err) {
+    return ` (${step.from} is complete, but ${step.to} could not be fully deleted (${err.code}); delete what is left of it yourself)`;
+  }
+  journal.record('delete', { path: step.to });
+  return '';
+}
+
+// The reverse of a move to another drive.
+function reverseCrossMove(step, view) {
+  const why = unchanged(step, step.to, view);
+  if (why) return mismatch(`${step.to}: ${why}, so it was not moved back to ${step.from}`);
+  if (view.exists(step.from)) return mismatch(`${step.from} exists again or was not fully deleted, so ${step.to} was not moved back (undo never overwrites). Keep ${step.to}: it may be the only complete copy`);
+  if (!view.parentExists(step.from)) return mismatch(`The folder ${path.dirname(step.from)} no longer exists, so ${step.to} was not moved back`);
+  const note = view.dryRun ? '' : moveBackAcross(step);
+  return done(`Move back: ${step.to} -> ${step.from}${note}`);
+}
+
 // The reverse of one step. In a preview it only says what it would do, through the overlay of the earlier planned steps.
-function reverse(step, view) {
+function reverse(step, view, crossMove = false) {
   // A journal is a file in a folder, so whatever it names is checked before anything is touched: only full local paths, and nothing that is,
   // or through a link or a short name leads, into a protected place.
   for (const p of [step.from, step.to, step.path]) {
@@ -143,6 +208,7 @@ function reverse(step, view) {
     const reason = protectedPathReason(p);
     if (reason !== null) return mismatch(`${p}: not touched because it is a protected path (${reason})`);
   }
+  if (crossMove) return reverseCrossMove(step, view);
   const act = (verb, fn) => {
     if (!view.dryRun) fn();
     return done(verb);
@@ -164,6 +230,8 @@ function reverse(step, view) {
     case 'create': {
       const target = step.to ?? step.path;
       if (step.existed) return irreversible(`${target} was there before the run and changed, so the earlier content cannot be restored`);
+      // The original of a cp was removed after the run, so this copy may be the only one left.
+      if (step.op === 'copy' && step.from !== undefined && !view.exists(step.from)) return mismatch(`${target} was not removed because its original ${step.from} is gone, so it may be the only copy`);
       // Only a folder is recorded without a size and time. A file in that state is reported as a mismatch by unchanged().
       if (step.stamp === undefined && !fs.lstatSync(target, { throwIfNoEntry: false })?.isFile()) return irreversible(`${target} is a folder made by ${step.op}; remove it yourself if you do not want it`);
       const why = unchanged(step, target, view);
@@ -203,21 +271,25 @@ function undo({ id, dryRun = false, dir = journal.journalDir() } = {}) {
   if (untrusted !== null) throw new FcError(untrusted);
   const view = makeView(dryRun);
   const results = [];
+  const moves = crossMoves(read.run, read.steps);
+  const pairedDeletes = new Set(moves.values());
   for (const step of [...read.steps].reverse()) {
     if (read.reversed.has(step.seq)) {
       results.push({ seq: step.seq, op: step.op, status: 'skipped', message: `Step ${step.seq} was already reversed` });
       continue;
     }
+    // The delete half of a move to another drive is reversed together with its copy step, which comes next.
+    if (pairedDeletes.has(step)) continue;
     let outcome;
     try {
-      outcome = reverse(step, view);
+      outcome = reverse(step, view, moves.has(step));
     } catch (err) {
       outcome = mismatch(err instanceof FcError ? err.message : `Could not reverse step ${step.seq}: ${err.code ?? err.message}`);
     }
     results.push({ seq: step.seq, op: step.op, ...outcome });
     if (outcome.status === 'mismatch') continue;
-    if (dryRun) view.plan(step);
-    else journal.markUndone(run.file, [step.seq], false);
+    if (dryRun) view.plan(moves.has(step) ? { ...step, op: 'move' } : step);
+    else journal.markUndone(run.file, [step, moves.get(step)].filter(Boolean).map((s) => s.seq), false);
   }
   const clean = results.every((r) => r.status !== 'mismatch');
   if (!dryRun && clean) journal.markUndone(run.file, [], true);
