@@ -473,7 +473,7 @@ test('plain undo stops at a removal that was killed in its first batch instead o
   assert.deepStrictEqual(tree(dir), before);
   assert.match(run('undo', '--list').report, new RegExp(`${id}.*interrupted.*2 more removed without a step`));
 
-  assert.match(run('undo', `--run=${id}`, '--dry-run').report, /2 would be reversed, 0 not touched/);
+  assert.match(run('undo', `--run=${id}`, '--dry-run').report, /Restore from the Recycle Bin, if it is there: .*2 would be reversed, 0 not touched/s);
   assert.deepStrictEqual(tree(dir), before);
   assert.strictEqual(run('undo', `--run=${id}`).failure, undefined);
   assert.deepStrictEqual(tree(dir), ['f 1.mp4', 'f 2.mp4', 'f 3.mp4', 'f b.txt']);
