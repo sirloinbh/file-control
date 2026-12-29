@@ -41,7 +41,7 @@ function pendingRemovals(read) {
     const stamp = item.mtimeMs === undefined ? undefined : { size: item.size, mtimeMs: item.mtimeMs };
     // A journal can come from somewhere else, so a path that is not local is not even looked at here. reverse() refuses it.
     if (journal.isLocalPath(item.path) && exists(item.path) && (stamp === undefined || unchanged({ stamp }, item.path, { dryRun: false }) === null)) return [];
-    return [{ seq, op: 'recycle', path: item.path, stamp, time: read.removal.createdAt }];
+    return [{ seq, pending: true, op: 'recycle', path: item.path, stamp, time: read.removal.createdAt }];
   });
 }
 
@@ -269,12 +269,15 @@ function reverse(step, view, crossMove = false) {
       return act(`Remove the empty folder: ${step.path}`, () => fs.rmdirSync(step.path));
     }
     case 'recycle': {
+      // A pending item may never have been sent: the person may have moved or changed the file after the kill. When the Recycle Bin does not have it, there is nothing to try again, so it is settled and does not keep the run open.
+      if (step.pending && view.exists(step.path)) return irreversible(`${step.path}: the run was killed, and another or a changed file is there now, so nothing was restored. If the run removed the earlier file, it is in the Recycle Bin`);
       if (view.exists(step.path)) return mismatch(`${step.path} exists again, so nothing was restored from the Recycle Bin (undo never overwrites)`);
       if (!view.parentExists(step.path)) return mismatch(`The folder ${path.dirname(step.path)} no longer exists, so ${step.path} was not restored`);
       if (view.dryRun) return done(`Restore from the Recycle Bin: ${step.path}`);
       const { status } = restoreFromRecycleBin(step.path, { stamp: step.stamp, time: Date.parse(step.time) });
       const note = step.stamp === undefined ? ' (the journal has no size and time for it, so this is the version deleted last from that path; check that it is the right one)' : '';
       if (status === 'ok') return done(`Restore from the Recycle Bin: ${step.path}${note}`);
+      if (step.pending && (status === 'other' || status === 'notfound')) return irreversible(`${step.path}: the run was killed, and this file is neither in place nor in the Recycle Bin. It may have been moved or deleted after the run`);
       if (status === 'other') return mismatch(`${step.path}: the Recycle Bin only has other versions deleted from that path, so nothing was restored`);
       if (status === 'ambiguous') return mismatch(`${step.path}: the Recycle Bin has several versions that fit this step equally well, so nothing was restored; restore the right one by hand`);
       if (status === 'failed') return mismatch(`${step.path} is in the Recycle Bin, but Windows did not restore it; restore it by hand`);
