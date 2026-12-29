@@ -62,6 +62,9 @@ function downloadsFolder() {
 
 const key = (p) => (process.platform === 'win32' ? p.toUpperCase() : p);
 const GROUPS = ['photos', 'documents', 'other'];
+const stampOf = (stat) => `${stat.size}:${stat.mtimeMs}:${stat.ino}`;
+// A video and its sidecars move together or not at all (#456), so the moves are handled per video. Any other file is a unit of its own.
+const unitOf = (move) => move.of ?? move.from;
 
 // It makes the combined plan and does not touch files. Returns { target, junk (the junk plan), sort (the sort plan), groups, stamps, interactive }.
 function planClean(dir, { older, now, maxSize = MAX_RECYCLE_SIZE } = {}) {
@@ -73,7 +76,7 @@ function planClean(dir, { older, now, maxSize = MAX_RECYCLE_SIZE } = {}) {
   const rule = (file) => {
     // The removal logs this command and the other remove commands write into the folder stay where they are.
     if (junkKeys.has(key(file.path)) || junkKeys.has(key(file.real)) || REMOVAL_LOG.test(file.name)) return { ignore: true };
-    stamps.set(file.real, `${file.stat.size}:${file.stat.mtimeMs}:${file.stat.ino}`);
+    stamps.set(file.real, stampOf(file.stat));
     const photo = photoFolder(file);
     if (!photo.ignore) {
       groups.set(file.real, 'photos');
@@ -91,7 +94,36 @@ function planClean(dir, { older, now, maxSize = MAX_RECYCLE_SIZE } = {}) {
   // The sort engine leaves unfinished downloads and .tmp files in place and says so; the junk list already says it for those, so it is not said twice.
   const junkSkipped = new Set(junk.skipped.map((item) => key(item.path)));
   sort.skipped = sort.skipped.filter((item) => !junkKeys.has(key(item.path)) && !junkSkipped.has(key(item.path)));
+  addSidecars(sort, { junk, groups, stamps });
   return { target: junk.target, junk, sort, groups, stamps };
+}
+
+// The sort engine moves the sidecars of a video with it and does not ask the rule about them (#426), so they get their group and stamp here (#456).
+function addSidecars(sort, { junk, groups, stamps }) {
+  const removed = new Set(junk.removals.map((item) => key(item.path)));
+  const junkKeys = new Set([...junk.junk, ...junk.kept].map((item) => key(item.path)));
+  // A sidecar that goes to the Recycle Bin as junk is not moved. One that is junk but kept for now stays, and so do its video and the other sidecars.
+  const held = new Map();
+  sort.moves = sort.moves.filter((move) => move.of === undefined || !removed.has(key(move.from)));
+  for (const move of sort.moves) if (move.of !== undefined && junkKeys.has(key(move.from))) held.set(move.of, path.basename(move.from));
+  for (const [video, name] of held) sort.skipped.push({ path: video, reason: `Left in place with its sidecar files because ${name} is kept for now.` });
+  sort.moves = sort.moves.filter((move) => !held.has(unitOf(move)));
+  for (const move of sort.moves) {
+    if (move.of === undefined) continue;
+    groups.set(move.from, groups.get(move.of));
+    const stat = fs.lstatSync(move.from, { throwIfNoEntry: false });
+    // Without a stamp (it is gone already) the group stays where it is when the plan runs.
+    if (stat) stamps.set(move.from, stampOf(stat));
+  }
+}
+
+// Why the file of a move is not the one in the list any more, or null.
+function changedReason(move, stamps) {
+  try {
+    return stampOf(fs.lstatSync(move.from)) === stamps.get(move.from) ? null : 'it changed after the list was made';
+  } catch {
+    return 'it is gone or cannot be read now';
+  }
 }
 
 // A value that stands for the whole list a person saw (junk and moves). It changes if any file in it is added, removed or changed.
@@ -119,17 +151,16 @@ function cleanDownloads(dir, { confirm, dryRun = false, older, now, maxSize = MA
   }
   // Step 2: sort. A file that stopped being there or a name that was taken in the meantime is skipped and reported.
   // Step 1 can take a while, so each file is looked at again right before its move: one that changed since the list was made (still being written, or replaced) stays where it is.
+  // If a video or one of its sidecars changed, all of them stay.
   const changed = [];
+  const reasons = new Map(plan.sort.moves.map((move) => [move, changedReason(move, plan.stamps)]));
+  const broken = new Map();
+  for (const [move, reason] of reasons) if (reason !== null && !broken.has(unitOf(move))) broken.set(unitOf(move), move);
   const stillSame = plan.sort.moves.filter((move) => {
-    let stat;
-    try {
-      stat = fs.lstatSync(move.from);
-    } catch {
-      changed.push({ path: move.from, reason: 'Left in place because it is gone or cannot be read now.' });
-      return false;
-    }
-    if (`${stat.size}:${stat.mtimeMs}:${stat.ino}` === plan.stamps.get(move.from)) return true;
-    changed.push({ path: move.from, reason: 'Left in place because it changed after the list was made.' });
+    const cause = broken.get(unitOf(move));
+    if (cause === undefined) return true;
+    const own = reasons.get(move);
+    changed.push({ path: move.from, reason: own !== null ? `Left in place because ${own}.` : `Left in place to stay with ${path.basename(cause.from)}: ${reasons.get(cause)}.` });
     return false;
   });
   if (stillSame.length > 0) result.sorted = applySort({ ...plan.sort, moves: stillSame }, { dryRun: false });

@@ -124,6 +124,7 @@ function planSortWith(dir, rule, { recursive = false } = {}) {
   const target = access.target;
   const entries = listFiles(target, recursive);
   guardTarget(target, entries);
+  // A sidecar's move follows its video's and has `of`, the path of that video.
   const moves = [];
   const skipped = [];
   let stay = 0;
@@ -202,7 +203,7 @@ function planSortWith(dir, rule, { recursive = false } = {}) {
         const sidecarRelative = path.join(...folders, sidecarName);
         const sidecarTo = access.write(sidecarRelative);
         if (taken.has(nameKey(sidecarRelative)) || fs.lstatSync(sidecarTo, { throwIfNoEntry: false })) clash.push(path.join(...folders, sidecarName));
-        else group.push({ from: move.from, to: sidecarTo, folder: decision.folder, name: sidecarName, note: `sidecar of ${name}` });
+        else group.push({ from: move.from, to: sidecarTo, folder: decision.folder, name: sidecarName, note: `sidecar of ${name}`, of: from });
       }
       if (clash.length > 0) {
         skipped.push({ path: entry.path, reason: `Left in place because ${clash[0]} already exists, and its sidecar files stay with it.` });

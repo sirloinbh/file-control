@@ -357,3 +357,61 @@ test('a stale value through the command line exits with an error and the new lis
     return true;
   });
 });
+
+// ---- a video with its sidecars (#456) ----
+
+const FILM = { 'movie.mp4': 'video', 'movie.srt': 'subtitle', 'movie.jpg': 'thumbnail', 'other.zip': 'zip' };
+
+test('the sidecars of a video are listed, counted and moved with it (#456)', () => {
+  const dir = tempDir();
+  make(dir, FILM);
+  const preview = cleanDownloads(dir);
+  const text = formatClean(preview);
+  assert.match(text, /To move \(other\): movie\.mp4 -> Videos[\\/]movie\.mp4\nTo move \(other\): movie\.jpg -> Videos[\\/]movie\.jpg \(sidecar of movie\.mp4\)\nTo move \(other\): movie\.srt -> Videos[\\/]movie\.srt \(sidecar of movie\.mp4\)/);
+  assert.match(text, /to move: photos 0, documents 0, other 4/);
+  const result = cleanDownloads(dir, { confirm: preview.code });
+  assert.deepStrictEqual(names(dir), ['Archives', 'Archives/other.zip', 'Videos', 'Videos/movie.jpg', 'Videos/movie.mp4', 'Videos/movie.srt']);
+  assert.deepStrictEqual(result.sorted.skipped, []);
+  assert.match(formatClean(result), /moved: photos 0, documents 0, other 4, failed 0, kept 0, skipped 0/);
+});
+
+test('a changed sidecar makes the confirmation value stale (#456)', () => {
+  const dir = tempDir();
+  make(dir, FILM);
+  const { code } = cleanDownloads(dir);
+  make(dir, { 'movie.srt': 'edited subtitle' });
+  assert.strictEqual(cleanDownloads(dir, { confirm: code }).mismatch, true);
+  assert.ok(names(dir).includes('movie.mp4'));
+});
+
+for (const touched of ['movie.mp4', 'movie.srt']) {
+  test(`when ${touched} changes while the junk is being sent, the video and all its sidecars stay (#456)`, () => {
+    const dir = tempDir();
+    make(dir, { ...FILM, 'empty.txt': '' });
+    const { code } = cleanDownloads(dir);
+    const result = cleanDownloads(dir, { confirm: code, onProgress: () => make(dir, { [touched]: 'changed while the junk was sent' }) });
+    assert.deepStrictEqual(names(dir), ['Archives', 'Archives/other.zip', 'movie.jpg', 'movie.mp4', 'movie.srt']);
+    const reasons = Object.fromEntries(result.sorted.skipped.map((item) => [path.basename(item.path), item.reason]));
+    assert.deepStrictEqual(Object.keys(reasons).sort(), ['movie.jpg', 'movie.mp4', 'movie.srt']);
+    assert.match(reasons[touched], /because it changed after the list was made/);
+    assert.match(reasons['movie.jpg'], new RegExp(`to stay with ${touched}: it changed`));
+  });
+}
+
+test('a sidecar that is junk goes to the Recycle Bin once, and one that is junk but kept holds its video (#456)', () => {
+  const dir = tempDir();
+  make(dir, { ...FILM, 'movie.srt': '' });
+  const preview = cleanDownloads(dir);
+  assert.doesNotMatch(formatClean(preview), /To move.*movie\.srt/);
+  cleanDownloads(dir, { confirm: preview.code });
+  assert.deepStrictEqual(names(dir), ['Archives', 'Archives/other.zip', 'Videos', 'Videos/movie.jpg', 'Videos/movie.mp4']);
+
+  const second = tempDir();
+  make(second, FILM);
+  make(second, { 'movie.srt': '' }, JUST_NOW());
+  const held = cleanDownloads(second);
+  assert.match(formatClean(held), /Kept: movie\.srt/);
+  assert.match(formatClean(held), /Skipped: movie\.mp4 \(Left in place with its sidecar files because movie\.srt is kept for now\.\)/);
+  cleanDownloads(second, { confirm: held.code });
+  assert.deepStrictEqual(names(second), ['Archives', 'Archives/other.zip', 'movie.jpg', 'movie.mp4', 'movie.srt']);
+});
