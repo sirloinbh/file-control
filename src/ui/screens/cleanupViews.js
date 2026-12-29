@@ -13,6 +13,7 @@ const { plural } = require('../../plural');
 const { formatDate } = require('../../find');
 const { html } = require('../html');
 const { summaryCards, badge, table, alertBox } = require('../layout');
+const { targetLine } = require('../targetField');
 
 const relativeTo = (target) => (p) => path.relative(target, p) || '.';
 
@@ -39,10 +40,6 @@ function otherTable(rel, groups) {
   if (rows.length === 0) return '';
   return html`<h2>Files that were not judged</h2>
 ${table([{ label: 'File', width: '45%' }, { label: 'Status', width: '15%' }, { label: 'Reason' }], rows)}`;
-}
-
-function targetLine(result) {
-  return html`<p>Target: <code>${result.target}</code></p>`;
 }
 
 // find-broken

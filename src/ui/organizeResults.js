@@ -8,6 +8,7 @@
 const path = require('node:path');
 const { html } = require('./html');
 const { summaryCards, table, badge } = require('./layout');
+const { targetLine } = require('./targetField');
 
 // The path relative to the target. '.' if it is the target itself.
 function relativeTo(target, p) {
@@ -48,9 +49,9 @@ function section(title, count, content, { always = false } = {}) {
   return html`<h2>${title} <span class="muted">(${count})</span></h2>${content}`;
 }
 
-// The preview mark
-function previewNote(result) {
-  return result.dryRun ? html`<p>${badge('warning', 'Preview')} Nothing has been changed yet.</p>` : '';
+// The folder the command works on, and the preview mark.
+function resultHead(result) {
+  return html`${targetLine(result)}${result.dryRun ? html`<p>${badge('warning', 'Preview')} Nothing has been changed yet.</p>` : ''}`;
 }
 
 function flattenView(result) {
@@ -60,7 +61,7 @@ function flattenView(result) {
     name: move.name,
     notes: [move.fromFolder && { text: 'Folder name used', status: 'done' }, move.numbered && { text: 'Number added', status: 'warning' }].filter(Boolean),
   }));
-  return html`${previewNote(result)}${summaryCards([
+  return html`${resultHead(result)}${summaryCards([
     { label: 'Moved', value: result.moved.length, tone: 'ok' },
     { label: 'Left in place', value: result.stay.length },
     { label: 'Skipped', value: result.skipped.length, tone: result.skipped.length > 0 ? 'warning' : undefined },
@@ -78,7 +79,7 @@ ${section('Empty folders to the Recycle Bin', result.removedFolders.length, tabl
 function collapseView(result) {
   const t = result.target;
   const rows = result.collapsed.map((item) => [relativeTo(t, item.leaf), relativeTo(t, item.dest)]);
-  return html`${previewNote(result)}${summaryCards([
+  return html`${resultHead(result)}${summaryCards([
     { label: 'Collapsed', value: result.collapsed.length, tone: 'ok' },
     { label: 'Skipped', value: result.skipped.length, tone: result.skipped.length > 0 ? 'warning' : undefined },
     { label: 'Failed', value: result.failed.length, tone: result.failed.length > 0 ? 'error' : undefined },
@@ -90,7 +91,7 @@ ${section('Collapsed', result.collapsed.length, table([{ label: 'Inner folder', 
 
 function normalizeView(result) {
   const t = result.target;
-  return html`${previewNote(result)}${summaryCards([
+  return html`${resultHead(result)}${summaryCards([
     { label: 'Renamed', value: result.renamed.length, tone: 'ok' },
     { label: 'Lowercase words', value: result.inferred.length },
     { label: 'Clashes', value: result.conflicts.length, tone: result.conflicts.length > 0 ? 'warning' : undefined },
@@ -113,7 +114,7 @@ function productNumberView(result) {
     name: item.name,
     notes: [{ text: `Found in the ${SOURCE_NAMES[item.source] ?? item.source}`, status: 'done' }, item.note && { text: `Could not read metadata: ${item.note}`, status: 'warning' }].filter(Boolean),
   }));
-  return html`${previewNote(result)}${summaryCards([
+  return html`${resultHead(result)}${summaryCards([
     { label: 'Renamed', value: result.renamed.length, tone: 'ok' },
     { label: 'Already named', value: result.already.length },
     { label: 'Not found', value: result.notFound.length },

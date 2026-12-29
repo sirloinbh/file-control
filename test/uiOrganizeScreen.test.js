@@ -229,10 +229,28 @@ test('a run request without a preview is refused for every command (#257)', asyn
   assert.strictEqual(jobs.running(), null);
 });
 
-test('a target inside the user folder is refused by the command and shown as an error (#257)', async (t) => {
+test('a target in a settings folder of the user is refused before a job starts (#257, #457)', async (t) => {
+  const { jobs, post } = await serve(t);
+  const home = path.join(FAKE_HOME, '.ssh');
+  const refused = await post('/organize/collapse/preview', { target: home });
+  assert.strictEqual(refused.status, 400);
+  assert.match(await refused.text(), /The target folder is a protected place/);
+  assert.strictEqual(jobs.running(), null);
+});
+
+test('every target must be a full local path, as on the other screens (#457)', () => {
+  const dir = makeTree(['a.mp4']);
+  for (const spec of organize.specs) {
+    for (const target of ['.', 'Videos', '-x', '--yes=1', `${dir}\nx`, ...(process.platform === 'win32' ? ['C:\\Windows', `${dir}.`, '\\\\server\\share'] : [])]) {
+      assert.throws(() => spec.toArgv({ target }), /target folder|Network and device paths/i, `${spec.command} ${target}`);
+    }
+    assert.deepStrictEqual(spec.toArgv({ target: ` ${dir} ` }), [spec.command, '--', dir]);
+  }
+});
+
+test('the preview and the result name the full target folder (#457)', async (t) => {
+  const dir = makeTree(['Show/CD1/video.mp4']);
   const { post, finish } = await serve(t);
-  const home = path.join(FAKE_HOME, 'inside');
-  const result = await finish(await post('/organize/collapse/preview', { target: home }));
-  assert.strictEqual(result.job.status, 'error');
-  assert.match(result.body, /Could not run/);
+  const preview = await finish(await post('/organize/flatten/preview', { target: dir }));
+  assert.ok(preview.body.includes(`Target: <code>${dir}</code>`), preview.body);
 });

@@ -4,19 +4,12 @@
 // Every command changes files, so each goes through the shared preview -> run flow (flowPages.js). This module holds the command specs, the result views
 // (organizeResults.js draws the tables for both the preview and the run result) and the category landing page.
 
-const { FcError } = require('../../commands');
 const { html } = require('../html');
 const { page, table } = require('../layout');
 const { organizeResultView, ORGANIZE_COMMANDS } = require('../organizeResults');
+const { TARGET_FIELD, checkedTarget } = require('../targetField');
 
 const CATEGORY_PATH = '/organize';
-const TARGET_FIELD = { name: 'target', label: 'Target folder', kind: 'path' };
-
-function requireTarget(values) {
-  const target = (values.target ?? '').trim();
-  if (!target) throw new FcError('Enter a target folder.');
-  return target;
-}
 
 // What each command does, for the landing page and the form titles.
 const DETAILS = {
@@ -32,7 +25,7 @@ const specs = [
     path: `${CATEGORY_PATH}/flatten`,
     title: 'Flatten folders',
     fields: [TARGET_FIELD],
-    toArgv: (values) => ['flatten', '--', requireTarget(values)],
+    toArgv: (values) => ['flatten', '--', checkedTarget(values.target)],
     doneLabel: 'Moved',
   },
   {
@@ -40,7 +33,7 @@ const specs = [
     path: `${CATEGORY_PATH}/collapse`,
     title: 'Collapse single-folder chains',
     fields: [TARGET_FIELD],
-    toArgv: (values) => ['collapse', '--', requireTarget(values)],
+    toArgv: (values) => ['collapse', '--', checkedTarget(values.target)],
     doneLabel: 'Collapsed',
   },
   {
@@ -48,7 +41,7 @@ const specs = [
     path: `${CATEGORY_PATH}/normalize`,
     title: 'Normalize names',
     fields: [TARGET_FIELD, { name: 'includeLowercase', label: 'Also treat lowercase words (abc-123) as product numbers', kind: 'checkbox' }],
-    toArgv: (values) => ['normalize', ...(values.includeLowercase ? ['--include-lowercase'] : []), '--', requireTarget(values)],
+    toArgv: (values) => ['normalize', ...(values.includeLowercase ? ['--include-lowercase'] : []), '--', checkedTarget(values.target)],
     doneLabel: 'Renamed',
   },
   {
@@ -56,7 +49,7 @@ const specs = [
     path: `${CATEGORY_PATH}/product-number`,
     title: 'Add product numbers',
     fields: [TARGET_FIELD],
-    toArgv: (values) => ['product-number', '--', requireTarget(values)],
+    toArgv: (values) => ['product-number', '--', checkedTarget(values.target)],
     doneLabel: 'Renamed',
   },
 ];
