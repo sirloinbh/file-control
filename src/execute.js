@@ -148,13 +148,23 @@ function commonFolder(folders) {
   return /^[A-Za-z]:$/.test(folder) || folder === '' ? undefined : folder;
 }
 
-// The folder whose .fctl-journal keeps the journal of a command (#415): the target of a whole-target command; the folder of the item for rename, mkdir, write, append and the output of zip and unzip;
+// The real Downloads folder, or undefined when there is none; clean-downloads then looks again and says why.
+function foundDownloads() {
+  try {
+    return downloadsFolder();
+  } catch {
+    return undefined;
+  }
+}
+
+// The folder whose .fctl-journal keeps the journal of a command (#415): the target of a whole-target command (for clean-downloads without a folder, the Downloads folder it finds, #458); the folder of the item for rename, mkdir, write, append and the output of zip and unzip;
 // the destination folder for mv and cp (the one place every source ends up); the common folder of the paths for rm (the folder of the first path if they share none).
 // A command that cannot be undone with a journal anyway (read-only commands) gets the current folder, and writes nothing there.
-function journalBase({ command, args, values }) {
+function journalBase({ command, args, values, flags }) {
   const first = args[0];
   const info = COMMANDS.find((entry) => entry.name === command);
   if (command === 'undo') return values.get('target');
+  if (command === 'clean-downloads' && first === undefined && !flags.has('help')) return foundDownloads();
   if (first === undefined) return undefined;
   if (command === 'run') return args[1] === undefined ? undefined : existingFolder(args[1]);
   if (info?.kind === 'whole') return existingFolder(first);
@@ -213,7 +223,7 @@ function execute(argv, options = {}) {
   const run = journal.begin(command, args, { redacted, base });
   let outcome;
   try {
-    outcome = executeCommand(argv, options);
+    outcome = executeCommand(argv, { ...options, base });
   } catch (err) {
     journal.finish(run, err);
     throw err;
@@ -225,7 +235,7 @@ Warning: could not write the change journal (${written.error}).`;
   return outcome;
 }
 
-function executeCommand(argv, { progress, readStdin = defaultReadStdin }) {
+function executeCommand(argv, { progress, readStdin = defaultReadStdin, base }) {
   const { command, args, flags, unchecked, confirm, values } = parse(argv);
   const force = flags.has('force');
   const dryRun = flags.has('dry-run');
@@ -403,7 +413,8 @@ function executeCommand(argv, { progress, readStdin = defaultReadStdin }) {
     }
     case 'clean-downloads': {
       // The folder is optional: without one, the real Downloads folder is looked up (it is named in the first line of the report).
-      const folder = args.length === 0 ? [downloadsFolder()] : args;
+      // It is the folder the journal is kept in, so the two can never differ (#458).
+      const folder = args.length === 0 ? [base ?? downloadsFolder()] : args;
       checkWholeTarget(command, folder, flags);
       const target = folder[0];
       // A bare --yes would only be reported after the work was planned, so it is refused first (the preview with --dry-run may carry it).
