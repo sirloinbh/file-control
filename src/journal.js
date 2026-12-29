@@ -18,7 +18,7 @@
 // so a reverse replay must not delete it. Fields named source may be relative; every other path is absolute.
 //
 // Removal records (#415): remove-* commands write { type: "removal", kind, createdAt, target, count, items } before they send anything to the Recycle Bin
-// (every item { path, size, mtimeMs, reason, outcome: "pending", details? }), then { type: "removal-outcome", updates: [{ index, outcome, error? }] } lines as the batches finish.
+// (every item { path, size, mtimeMs, reason, outcome: "pending", details? }), and rm and extract-all do the same for the files they send in batches (#475), then { type: "removal-outcome", updates: [{ index, outcome, error? }] } lines as the batches finish.
 // This replaces the separate fctl-removed-*.json file.
 //
 // Where (#415): a hidden folder .fctl-journal inside the folder the command worked on, chosen by the command (see journalBase in src/execute.js):
@@ -156,6 +156,29 @@ function writeRemoval(line) {
   return run.file;
 }
 
+// The record of files that rm and extract-all are about to send in batches (#475). A run that is killed in the middle of a batch has no step for its files, and undo then finds them here (#468).
+// Unlike the record of the remove commands, one that cannot be written does not stop the command: the run says at its end that the journal could not be written.
+// It returns { settle, close }. settle takes the outcomes of a batch: [{ index, outcome: 'removed' | 'failed', error? }]. A file whose outcome PowerShell did not report is failed, with an error that says so, as in the remove commands.
+// close, called once at the end, writes every file that was never sent as failed, so that only a kill leaves a file pending.
+function recordPending(kind, files) {
+  if (!active || active.muted > 0 || files.length === 0) return { settle: () => {}, close: () => {} };
+  const write = (line) => {
+    try {
+      writeRemoval(line);
+    } catch {
+      // It is in run.error.
+    }
+  };
+  const items = files.map((file) => ({ path: file, size: stampOf(file)?.size, mtimeMs: stampOf(file)?.mtimeMs, reason: kind, outcome: 'pending' }));
+  write({ type: 'removal', version: 1, kind, createdAt: localTime(new Date()), count: items.length, items });
+  const open = new Set(items.keys());
+  const settle = (updates) => {
+    for (const { index } of updates) open.delete(index);
+    if (updates.length > 0) write({ type: 'removal-outcome', updates });
+  };
+  return { settle, close: () => settle([...open].map((index) => ({ index, outcome: 'failed', error: 'Not sent to the Recycle Bin' }))) };
+}
+
 // What tells one version of an item from another: the size, modification time and file ID of a file (ino: 0 means the file system gives no ID), or only the time of a folder or link.
 // undefined if it cannot be read.
 function stampOf(p) {
@@ -248,4 +271,4 @@ function listJournals(dir = journalDir()) {
   return names.filter((name) => JOURNAL_FILE.test(name)).sort().reverse().map((name) => path.join(dir, name));
 }
 
-module.exports = { begin, finish, current, untrustedReason, isLocalPath, stampOf, record, writeRemoval, quiet, rename, readJournal, markUndone, listJournals, journalDir, JOURNAL_FILE, JOURNAL_VERSION, JOURNAL_FOLDER };
+module.exports = { begin, finish, current, untrustedReason, isLocalPath, stampOf, record, recordPending, writeRemoval, quiet, rename, readJournal, markUndone, listJournals, journalDir, JOURNAL_FILE, JOURNAL_VERSION, JOURNAL_FOLDER };

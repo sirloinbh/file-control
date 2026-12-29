@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { FcError, unzip, remove, archiveEntries, freshPath, ensureRoomToExtract, MAX_TAR_DIR, TEMP_SERIAL_RESERVE } = require('./commands');
+const { FcError, unzip, remove, recycleBinState, recycleTarget, recycleFiles, previewRefusal, permanentRefusal, batchFailure, batchOutcome, FILE_BATCH, archiveEntries, freshPath, ensureRoomToExtract, MAX_TAR_DIR, TEMP_SERIAL_RESERVE } = require('./commands');
 const { grant, walk, readRange, fileSizeInside, fileStamp, rejectAmbiguousNames, stampVolumeReason } = require('./target');
 const { scanTarGzSync } = require('./tarGzScan');
 const { checkEntryNames } = require('./entryNames');
@@ -11,6 +11,7 @@ const { readZipEntries, ZIP_LOCAL } = require('./zip');
 const { MAX_NAME, LEFTOVER, SYSTEM_FOLDER, REPOSITORY_FOLDER } = require('./guards');
 const { moveWithoutOverwrite } = require('./safeMove');
 const journal = require('./journal');
+const { hold } = require('./recycleGate');
 const { unmarkedNote } = require('./zoneMark');
 
 // Formats read with tar.exe. Layered extensions are looked at first.
@@ -176,18 +177,60 @@ function keepReason(access, item, entryCount, dryRun) {
 
 // If the extracted archive changed after that, it does not delete. What is deleted must be the very file whose content was checked.
 // before is the fileStamp taken before extracting. It also looks at the change time, so even a rewrite in place with the same size and a restored modification time is noticed.
-function removeArchive(access, item, before, dryRun) {
+// state is the Recycle Bin setting of the target's volume, read once for the run (#475): the walk does not follow links or mount points, so every archive is on that volume. The batch script looks at it once more.
+// It returns the path to send.
+function checkArchive(access, { item, before }, state, dryRun) {
   const archive = access.delete(item.archive);
   if (archive !== item.archive) throw new FcError(`Not deleted because the path changed after extracting: ${item.archive} -> ${archive}`);
   const stat = fs.lstatSync(archive, { bigint: true });
   if (!stat.isFile() || fileStamp(stat) !== before) throw new FcError(`Not deleted because the file changed after extracting: ${archive}`);
+  if (!dryRun && !fs.lstatSync(item.dest, { throwIfNoEntry: false })?.isDirectory()) throw new FcError(`Not deleted because the extracted folder is gone: ${item.dest}`);
   try {
-    remove([archive], { dryRun });
+    remove([archive], { dryRun: true, checkVolume: false });
+    const full = recycleTarget(archive);
+    const why = previewRefusal(full, state);
+    if (why !== null) throw new FcError(permanentRefusal(full, why));
+    return full;
   } catch (err) {
     // The FcError of the Recycle Bin move carries only the reason, so the context that it is after extracting is added (#185). Other errors get it from removalFailure.
-    if (err instanceof FcError) throw new FcError(`${dryRun ? 'Even if extracted, the original cannot be deleted.' : 'Extracted, but could not delete the original.'} ${err.message}`);
+    if (err instanceof FcError) throw new FcError(`${notRemoved(dryRun)} ${err.message}`);
     throw err;
   }
+}
+
+const notRemoved = (dryRun) => (dryRun ? 'Even if extracted, the original cannot be deleted.' : 'Extracted, but could not delete the original.');
+
+// Sends the archives whose extraction was checked to the Recycle Bin, in batches (#475). queue is a list of { item, before }. Each archive is checked again right before its batch, and by PowerShell right before it goes.
+function sendArchives(access, queue, state, { removed, failed }) {
+  const pending = journal.recordPending('extracted archives', queue.map(({ item }) => item.archive));
+  for (let start = 0; start < queue.length; start += FILE_BATCH) {
+    const batch = [];
+    queue.slice(start, start + FILE_BATCH).forEach((entry, offset) => {
+      try {
+        batch.push({ entry, index: start + offset, send: { path: checkArchive(access, entry, state, false), stamp: entry.before } });
+      } catch (err) {
+        failed(entry.item, removalFailure(err, false));
+      }
+    });
+    hold(() => {
+      let outcomes;
+      try {
+        outcomes = recycleFiles(batch.map(({ send }) => send));
+      } catch (err) {
+        // The batch did not start, so nothing of it was sent.
+        for (const { entry } of batch) failed(entry.item, err instanceof FcError ? `${notRemoved(false)} ${err.message}` : removalFailure(err, false));
+        return;
+      }
+      const updates = batch.map(({ entry, index, send }, i) => {
+        const reason = batchFailure(send.path, outcomes[i]);
+        if (reason === undefined) removed(entry.item);
+        else failed(entry.item, `${notRemoved(false)} ${reason}`);
+        return { index, ...batchOutcome(reason) };
+      });
+      pending.settle(updates);
+    });
+  }
+  pending.close();
 }
 
 // The preview did not really extract, so it reports with "Even if extracted, ..." (#185 first review).
@@ -217,6 +260,8 @@ function applyExtractions(plan, { dryRun = false, removeArchives = false, onProg
   const access = grant(plan.target, removeArchives ? ['read', 'write', 'delete'] : ['read', 'write']);
   // On a volume without a change time (exFAT and so on), it cannot recognize an archive that changed to the same size after extracting, so it does not delete (#184).
   const volumeReason = removeArchives && plan.extractions.length > 0 ? stampVolumeReason(plan.target) : null;
+  const state = volumeReason === null && removeArchives && plan.extractions.length > 0 ? recycleBinState(plan.target) : undefined;
+  const queue = [];
   const report = (item, what) => {
     if (!dryRun) onProgress?.(`${what}: ${path.relative(plan.target, item.archive)}`);
   };
@@ -242,12 +287,21 @@ function applyExtractions(plan, { dryRun = false, removeArchives = false, onProg
         result.kept.push({ archive: item.archive, reason });
         continue;
       }
-      removeArchive(access, item, before, dryRun);
-      result.removed.push(item.archive);
+      if (dryRun) {
+        checkArchive(access, { item, before }, state, true);
+        result.removed.push(item.archive);
+      } else queue.push({ item, before });
     } catch (err) {
       result.failed.push({ archive: item.archive, reason: removalFailure(err, dryRun) });
     }
   }
+  sendArchives(access, queue, state, {
+    removed: (item) => {
+      result.removed.push(item.archive);
+      report(item, 'Move to the Recycle Bin');
+    },
+    failed: (item, reason) => result.failed.push({ archive: item.archive, reason }),
+  });
   return result;
 }
 

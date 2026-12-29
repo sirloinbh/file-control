@@ -670,3 +670,37 @@ test('links in a folder still lead to a file after a move to another drive and a
   assert.ok(!fs.existsSync(path.join(two, 'renamed')));
   check(path.join(one, 'folder'));
 });
+
+test('undo brings back the files of an rm that was killed in the middle of a batch (#475)', () => {
+  const dir = setup();
+  make(dir, ['1.txt', '2.txt', '3.txt']);
+  run('rm', ...['1.txt', '2.txt', '3.txt'].map((name) => path.join(dir, name)));
+  // A killed process leaves the record that was written before the batch, and no step and no end line.
+  const [latest] = listRuns();
+  const lines = fs.readFileSync(latest.file, 'utf8').split('\n').filter((line) => /^\{"type":"(?:run|removal)"/.test(line));
+  assert.strictEqual(lines.length, 2);
+  fs.writeFileSync(latest.file, `${lines.join('\n')}\n`);
+  assert.throws(() => run('undo'), /was interrupted while it sent files to the Recycle Bin, and 3 of them/);
+  assert.strictEqual(run('undo', `--run=${latest.id}`).failure, undefined);
+  assert.deepStrictEqual(tree(dir), ['f 1.txt', 'f 2.txt', 'f 3.txt']);
+});
+
+test('undo of a finished rm of several files brings each one back once (#475)', () => {
+  const dir = setup();
+  make(dir, ['1.txt', '2.txt', 'sub/3.txt']);
+  run('rm', path.join(dir, '1.txt'), path.join(dir, '2.txt'), path.join(dir, 'sub', '3.txt'));
+  assert.match(run('undo').report, /3 reversed, 0 not touched/);
+  for (const name of ['1.txt', '2.txt', 'sub/3.txt']) assert.ok(fs.existsSync(path.join(dir, name)), name);
+});
+
+test('an rm that stops leaves no file pending in the journal (#475)', () => {
+  const dir = setup();
+  make(dir, ['1.txt', '2.txt', 'sub/3.txt', '4.txt', 'later/x.txt', '5.txt', '6.txt']);
+  const p = (name) => path.join(dir, name);
+  // sub/3.txt goes with sub, so its batch fails for it and the command stops after that batch. 5.txt and 6.txt are never sent.
+  assert.throws(() => run('rm', ...['1.txt', '2.txt', 'sub', 'sub/3.txt', '4.txt', 'later', '5.txt', '6.txt'].map(p)), /Items already handled/);
+  const read = journal.readJournal(listRuns()[0].file);
+  const outcomes = Object.fromEntries(read.outcomes.map((update) => [path.basename(read.removal.items[update.index].path), update.outcome]));
+  assert.deepStrictEqual(outcomes, { '1.txt': 'removed', '2.txt': 'removed', '3.txt': 'failed', '4.txt': 'removed', '5.txt': 'failed', '6.txt': 'failed' });
+  assert.deepStrictEqual(tree(dir).filter((line) => line.startsWith('f ')).length, 3);
+});

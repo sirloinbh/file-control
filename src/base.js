@@ -202,6 +202,11 @@ function entryKey(p) {
   return realKey(full);
 }
 
+// The error of a command that stopped after the lines in done.
+function withHandled(err, done) {
+  return done.length === 0 ? err : new FcError(`${err.message}\nItems already handled:\n${done.join('\n')}`);
+}
+
 // Runs the items of one command in order and returns their lines. The earlier items were already handled when a later one fails, so the error lists them (#466).
 // With several items, onProgress gets each line of a real run as soon as its item is done (#476). A single item is the whole job, so its line says nothing that the report does not.
 function performEach(items, dryRun, action, onProgress) {
@@ -211,8 +216,7 @@ function performEach(items, dryRun, action, onProgress) {
       done.push(action(item));
       if (!dryRun && items.length > 1) onProgress?.(done.at(-1));
     } catch (err) {
-      if (dryRun || done.length === 0) throw err;
-      throw new FcError(`${err.message}\nItems already handled:\n${done.join('\n')}`);
+      throw dryRun ? err : withHandled(err, done);
     }
   }
   return done;
@@ -237,6 +241,7 @@ module.exports = {
   pathKey,
   perform,
   performEach,
+  withHandled,
   realKey,
   rejectBareDeviceArgs,
   rejectHardLinkedWrite,

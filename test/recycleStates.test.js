@@ -9,6 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const childProcess = require('node:child_process');
 const { withConfig } = require('./withConfig');
+const { fakeRecycleFiles } = require('./fakeRecycleFiles');
 const fc = require('../src/commands');
 
 const isWindows = process.platform === 'win32';
@@ -16,13 +17,13 @@ const isWindows = process.platform === 'win32';
 function tempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-states-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return dir;
+  return fs.realpathSync.native(dir);
 }
 
 // A fake PowerShell: it counts the state runs (one path in FC_VOLUME, several in FC_VOLUMES) and the moves (FC_TARGET).
 // stateFor(path) gives the answer line of one path.
-function fakePowerShell(t, stateFor = () => 'True|Fixed||') {
-  const calls = { single: [], many: [], moves: [] };
+function fakePowerShell(t, stateFor = () => 'True|Fixed||', onFile = () => {}) {
+  const calls = { single: [], many: [], moves: [], batches: [] };
   t.mock.method(childProcess, 'execFileSync', (file, args, options) => {
     const env = options?.env ?? {};
     if (env.FC_VOLUME !== undefined) {
@@ -40,6 +41,13 @@ function fakePowerShell(t, stateFor = () => 'True|Fixed||') {
       fs.rmSync(env.FC_TARGET, { recursive: true });
       return '';
     }
+    if (env.FC_RECYCLE_FILES !== undefined) {
+      calls.batches.push([]);
+      return fakeRecycleFiles(options, (target) => {
+        onFile(target);
+        calls.batches.at(-1).push(target);
+      });
+    }
     throw new Error(`unexpected call: ${file}`);
   });
   return calls;
@@ -54,14 +62,14 @@ function files(t, names) {
   });
 }
 
-test('rm of three targets reads the state in one run, then moves each one', { skip: !isWindows && 'Windows Recycle Bin' }, (t) => {
+test('rm of three files reads the state in one run, then moves them in one batch (#376, #475)', { skip: !isWindows && 'Windows Recycle Bin' }, (t) => {
   const [a, b, c] = files(t, ['a.txt', 'b.txt', 'c.txt']);
   const calls = fakePowerShell(t);
   fc.remove([a, b, c], { permanentHint: true });
   assert.strictEqual(calls.single.length, 0);
   assert.strictEqual(calls.many.length, 1);
   assert.deepStrictEqual(calls.many[0], [a, b, c].map((p) => path.resolve(p)));
-  assert.strictEqual(calls.moves.length, 3);
+  assert.deepStrictEqual([calls.moves, calls.batches], [[], [[a, b, c]]]);
   assert.ok(![a, b, c].some((p) => fs.existsSync(p)));
 });
 
@@ -132,4 +140,51 @@ test('recycleBinStates is unknown for every target when the platform is not Wind
 test('the real state script answers each path of a batch the same as the one-path run', { skip: !isWindows && 'Windows PowerShell' }, () => {
   const paths = [os.tmpdir(), process.env.SystemRoot || 'C:\\Windows', process.cwd()];
   assert.deepStrictEqual(fc.recycleBinStates(paths), paths.map((p) => fc.recycleBinState(p)));
+});
+
+test('rm keeps the order of files and folders, batches the files next to each other, and reports each target (#475)', { skip: !isWindows && 'Windows Recycle Bin' }, (t) => {
+  const [a, b, c, d] = files(t, ['a.txt', 'b.txt', 'c.txt', 'd.txt']);
+  const folder = path.join(path.dirname(a), 'folder');
+  fs.mkdirSync(folder);
+  const calls = fakePowerShell(t);
+  const progress = [];
+  const lines = fc.remove([a, b, folder, c, d], { onProgress: (line) => progress.push(line) });
+  assert.deepStrictEqual([calls.moves, calls.batches], [[folder], [[a, b], [c, d]]]);
+  assert.deepStrictEqual(lines, [a, b, folder, c, d].map((p) => `Move to the Recycle Bin: ${p}`));
+  assert.deepStrictEqual(progress, lines);
+});
+
+test('rm of 201 files starts three batches (#475)', { skip: !isWindows && 'Windows Recycle Bin' }, (t) => {
+  const all = files(t, Array.from({ length: 201 }, (_, i) => `${i}.txt`));
+  const calls = fakePowerShell(t);
+  fc.remove(all);
+  // The last file is alone, so it goes the way a single target goes.
+  assert.deepStrictEqual([calls.batches.map((batch) => batch.length), calls.moves.length], [[100, 100], 1]);
+});
+
+test('a file of a batch that cannot be sent is named, the others of the batch still go, and the groups after it do not start (#475)', { skip: !isWindows && 'Windows Recycle Bin' }, (t) => {
+  const [a, b, c, d, e] = files(t, ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt']);
+  const folder = path.join(path.dirname(a), 'folder');
+  fs.mkdirSync(folder);
+  const calls = fakePowerShell(t, undefined, (target) => {
+    if (target === b) throw new Error('The file is in use');
+    if (target === a) fs.writeFileSync(c, 'changed in the meantime');
+  });
+  assert.throws(() => fc.remove([a, b, c, d, folder, e]), (err) => err instanceof fc.FcError
+    && err.message.includes(`Could not send to the Recycle Bin: ${b} (The file is in use)`)
+    && err.message.includes(`the file changed after it was judged: ${c}`)
+    && err.message.endsWith(`Items already handled:\nMove to the Recycle Bin: ${a}\nMove to the Recycle Bin: ${d}`));
+  assert.deepStrictEqual(calls.moves, []);
+  assert.deepStrictEqual([a, b, c, d, folder, e].map((p) => fs.existsSync(p)), [false, true, true, false, true, true]);
+});
+
+test('a path through a junction, a link and a file named twice go on their own, not in a batch (#475)', { skip: !isWindows && 'Windows Recycle Bin' }, (t) => {
+  const [a, b, c] = files(t, ['a.txt', 'b.txt', 'c.txt']);
+  const through = path.join(tempDir(t), 'through');
+  fs.symlinkSync(path.dirname(a), through, 'junction');
+  const calls = fakePowerShell(t);
+  fc.remove([path.join(through, 'a.txt'), b]);
+  assert.deepStrictEqual([calls.batches, calls.moves], [[], [path.join(through, 'a.txt'), b]]);
+  assert.throws(() => fc.remove([c, c]), /does not exist[\s\S]*Items already handled/i);
+  assert.ok(!fs.existsSync(c));
 });
