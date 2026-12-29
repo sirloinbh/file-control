@@ -158,8 +158,8 @@ function writeRemoval(line) {
 
 // The record of files that rm and extract-all are about to send in batches (#475). A run that is killed in the middle of a batch has no step for its files, and undo then finds them here (#468).
 // Unlike the record of the remove commands, one that cannot be written does not stop the command: the run says at its end that the journal could not be written.
-// It returns { settle, close }. settle takes the outcomes of a batch: [{ index, outcome: 'removed' | 'failed' | 'unknown', error? }]; an unknown one stays pending, so undo still looks for it.
-// close, called once at the end, writes every file that was never sent as failed, so that only a kill or an unknown outcome leaves a file pending.
+// It returns { settle, close }. settle takes the outcomes of a batch: [{ index, outcome: 'removed' | 'failed', error? }]. A file whose outcome PowerShell did not report is failed, with an error that says so, as in the remove commands.
+// close, called once at the end, writes every file that was never sent as failed, so that only a kill leaves a file pending.
 function recordPending(kind, files) {
   if (!active || active.muted > 0 || files.length === 0) return { settle: () => {}, close: () => {} };
   const write = (line) => {
@@ -174,8 +174,7 @@ function recordPending(kind, files) {
   const open = new Set(items.keys());
   const settle = (updates) => {
     for (const { index } of updates) open.delete(index);
-    const known = updates.filter((update) => update.outcome !== 'unknown');
-    if (known.length > 0) write({ type: 'removal-outcome', updates: known });
+    if (updates.length > 0) write({ type: 'removal-outcome', updates });
   };
   return { settle, close: () => settle([...open].map((index) => ({ index, outcome: 'failed', error: 'Not sent to the Recycle Bin' }))) };
 }

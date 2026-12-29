@@ -225,7 +225,7 @@ function sendArchives(access, queue, state, { removed, failed }) {
         const reason = batchFailure(send.path, outcomes[i]);
         if (reason === undefined) removed(entry.item);
         else failed(entry.item, `${notRemoved(false)} ${reason}`);
-        return { index, ...batchOutcome(outcomes[i], reason) };
+        return { index, ...batchOutcome(reason) };
       });
       pending.settle(updates);
     });

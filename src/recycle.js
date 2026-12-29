@@ -592,10 +592,7 @@ function batchFailure(file, { status, reason }, { keep, hint = false } = {}) {
 }
 
 // What the journal keeps about a file of a batch. reason is that of batchFailure.
-function batchOutcome({ status }, reason) {
-  if (status === 'unknown') return { outcome: 'unknown' };
-  return reason === undefined ? { outcome: 'removed' } : { outcome: 'failed', error: reason };
-}
+const batchOutcome = (reason) => (reason === undefined ? { outcome: 'removed' } : { outcome: 'failed', error: reason });
 
 function bareDeviceInside(dir) {
   return entryInside(dir, (part) => BARE_DEVICE_NAME.test(part));
@@ -925,7 +922,7 @@ function recycleEach(checked, { permanentHint, onProgress }) {
           const reason = batchFailure(item.file, outcomes[i], { hint: permanentHint });
           if (reason === undefined) removed(item.target);
           else failures.push(reason);
-          return { index: indexOf.get(item.file), ...batchOutcome(outcomes[i], reason) };
+          return { index: indexOf.get(item.file), ...batchOutcome(reason) };
         });
         pending.settle(updates);
       });
