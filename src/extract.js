@@ -211,11 +211,15 @@ function extractArchives(dir, options = {}) {
   return applyExtractions(planExtractions(dir), options);
 }
 
-function applyExtractions(plan, { dryRun = false, removeArchives = false } = {}) {
+// onProgress gets one line per archive of a real run, when it is done or failed (#476).
+function applyExtractions(plan, { dryRun = false, removeArchives = false, onProgress } = {}) {
   const result = { target: plan.target, dryRun, removeArchives, extracted: [], skipped: plan.skipped, removed: [], kept: [], failed: [] };
   const access = grant(plan.target, removeArchives ? ['read', 'write', 'delete'] : ['read', 'write']);
   // On a volume without a change time (exFAT and so on), it cannot recognize an archive that changed to the same size after extracting, so it does not delete (#184).
   const volumeReason = removeArchives && plan.extractions.length > 0 ? stampVolumeReason(plan.target) : null;
+  const report = (item, what) => {
+    if (!dryRun) onProgress?.(`${what}: ${path.relative(plan.target, item.archive)}`);
+  };
   for (const item of plan.extractions) {
     let before;
     let entries;
@@ -225,8 +229,10 @@ function applyExtractions(plan, { dryRun = false, removeArchives = false } = {})
       const info = {};
       entries = dryRun ? inspectArchive(item.archive, path.dirname(item.dest)).entries : extractOne(item, access, info);
       result.extracted.push({ ...item, entries, ...info });
+      report(item, 'Extracted');
     } catch (err) {
       result.failed.push({ archive: item.archive, reason: failureReason(err) });
+      report(item, 'Could not extract');
       continue;
     }
     if (!removeArchives) continue;

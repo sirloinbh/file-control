@@ -203,11 +203,13 @@ function entryKey(p) {
 }
 
 // Runs the items of one command in order and returns their lines. The earlier items were already handled when a later one fails, so the error lists them (#466).
-function performEach(items, dryRun, action) {
+// With several items, onProgress gets each line of a real run as soon as its item is done (#476). A single item is the whole job, so its line says nothing that the report does not.
+function performEach(items, dryRun, action, onProgress) {
   const done = [];
   for (const item of items) {
     try {
       done.push(action(item));
+      if (!dryRun && items.length > 1) onProgress?.(done.at(-1));
     } catch (err) {
       if (dryRun || done.length === 0) throw err;
       throw new FcError(`${err.message}\nItems already handled:\n${done.join('\n')}`);

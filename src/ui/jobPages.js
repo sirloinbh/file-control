@@ -17,7 +17,8 @@ const REFRESH_SECONDS = 1;
 // The number of recent progress lines shown on the status page. The result page shows all the collected lines.
 const RECENT_LINES = 200;
 const STOP_PATH = '/job/stop';
-// With no progress line for this long, the status page warns that the job may be stuck (it never stops the job by itself).
+// When a job that has sent progress lines sends none for this long, the status page warns that it may be stuck (it never stops the job by itself).
+// Many commands send no line, or only one per large item, so a job that has sent none gets a neutral note instead (#476).
 const STALL_MS = 60_000;
 
 // Whether a job sends (or can send) items to the Recycle Bin, so its status page says what ending it by hand can do (#464). A preview changes nothing.
@@ -37,7 +38,7 @@ function commandLine(job) {
 
 // Status page: only the recent lines are shown, so it reports the number of lines omitted at the front.
 function linesBlock(lines, skipped) {
-  if (lines.length === 0) return html`<p class="muted">No progress lines yet.</p>`;
+  if (lines.length === 0) return html`<p class="muted">No progress lines yet. Not every command reports progress, and large files can take many minutes.</p>`;
   return html`${skipped > 0 ? html`<p class="muted">Skipped the first ${skipped} progress lines.</p>` : ''}<pre class="report">${lines.join('\n')}</pre>`;
 }
 
@@ -75,7 +76,8 @@ function notFound(available) {
 function statusPage(jobs, job, { available, tokenField = '' } = {}) {
   const recent = job.lines.slice(-RECENT_LINES);
   const skipped = job.droppedLines + job.lines.length - recent.length;
-  const idle = typeof jobs.idle === 'function' ? jobs.idle(job) : 0;
+  const reported = job.lines.length > 0 || job.droppedLines > 0;
+  const idle = reported && typeof jobs.idle === 'function' ? jobs.idle(job) : 0;
   return page({
     title: 'Job running',
     available,
@@ -84,7 +86,7 @@ function statusPage(jobs, job, { available, tokenField = '' } = {}) {
       { kind: 'info', message: `Running. Elapsed time ${formatElapsed(jobs.elapsed(job))}. This page refreshes every ${REFRESH_SECONDS} seconds.` },
       ...(job.finishingRecycle ? [{ kind: 'warning', message: 'Stop requested: finishing the current Recycle Bin move. The job ends right after it. Do not close the fctl window or end PowerShell now: files can be lost.' }]
         : job.stopRequested ? [{ kind: 'warning', message: 'Still stopping. The job process has not ended yet. This page keeps refreshing.' }] : []),
-      ...(idle >= STALL_MS && !job.finishingRecycle ? [{ kind: 'warning', message: `No progress for ${formatElapsed(idle)}. The job may be stuck. You can stop it below.` }] : []),
+      ...(idle >= STALL_MS && !job.finishingRecycle ? [{ kind: 'warning', message: `No progress for ${formatElapsed(idle)}. It may be working on a large item, or be stuck. You can stop it below.` }] : []),
     ],
     body: html`${commandLine(job)}
 ${job.finishingRecycle ? forceStopLink(job) : stopForm(job, tokenField)}

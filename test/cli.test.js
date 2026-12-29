@@ -474,7 +474,7 @@ test('a partial failure prints the report on standard output and one line on sta
   assert.match(result.stdout, /good\.zip/);
   assert.match(result.stdout, /Failed: bad\.zip/);
   assert.strictEqual(result.stderr.split('\n').filter((line) => line.startsWith('Error: ')).join(), 'Error: 1 archive could not be processed. See the report.');
-  assert.doesNotMatch(result.stderr, /good\.zip/);
+  assert.doesNotMatch(result.stderr, /^(?!Progress: ).*good\.zip/m);
 });
 
 test('the warning about a journal that cannot be written is shown for a partial failure and for an error too (#472)', () => {
@@ -498,4 +498,30 @@ test('the warning about a journal that cannot be written is shown for a partial 
   assert.strictEqual(thrown.status, 1);
   assert.ok(!fs.existsSync(p('sub')));
   assert.match(thrown.stderr, /Items already handled[\s\S]*Warning: could not write the change journal \(\w+\)\./);
+});
+
+test('mv and cp of several items, and extract-all, send a progress line per item, and a preview sends none (#476)', () => {
+  const dir = tempDir();
+  const p = (...parts) => path.join(dir, ...parts);
+  for (const name of ['one', 'two', 'zips']) fs.mkdirSync(p(name));
+  for (const name of ['a.txt', 'b.txt']) fs.writeFileSync(p(name), name);
+  const lines = [];
+  const progress = (line) => lines.push(line);
+  const { execute } = require('../src/execute');
+  execute(['cp', p('a.txt'), p('b.txt'), p('one'), '--dry-run'], { progress });
+  assert.deepStrictEqual(lines, []);
+  execute(['cp', p('a.txt'), p('b.txt'), p('one')], { progress });
+  assert.deepStrictEqual(lines.splice(0), [`Copy: ${p('a.txt')} -> ${p('one', 'a.txt')}`, `Copy: ${p('b.txt')} -> ${p('one', 'b.txt')}`]);
+  execute(['mv', p('a.txt'), p('b.txt'), p('two')], { progress });
+  assert.strictEqual(lines.splice(0).length, 2);
+  // One item is the whole job, so its line comes with the report only.
+  execute(['cp', p('two', 'a.txt'), p('a.txt')], { progress });
+  assert.deepStrictEqual(lines, []);
+  fc.zip(p('zips', 'good.zip'), [p('a.txt')]);
+  fs.writeFileSync(p('zips', 'bad.zip'), 'not a zip');
+  const { extractArchives } = require('../src/extract');
+  const home = test.mock.method(os, 'homedir', () => path.join(path.parse(os.tmpdir()).root, 'fc-no-such-home'));
+  extractArchives(p('zips'), { onProgress: progress });
+  home.mock.restore();
+  assert.deepStrictEqual(lines.sort(), ['Could not extract: bad.zip', 'Extracted: good.zip']);
 });

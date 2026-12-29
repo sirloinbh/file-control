@@ -511,7 +511,7 @@ function resolveDest(src, dest) {
   return exists(dest) && fs.statSync(dest).isDirectory() ? path.join(dest, path.basename(src)) : dest;
 }
 
-function move(sources, dest, { force = false, dryRun = false, permanent = false, info, sidecars = false } = {}) {
+function move(sources, dest, { force = false, dryRun = false, permanent = false, info, sidecars = false, onProgress } = {}) {
   if (sources.length > 1 && !(exists(dest) && fs.statSync(dest).isDirectory())) {
     throw new FcError(`To move several items, the destination must be an existing folder: ${dest}`);
   }
@@ -551,7 +551,7 @@ function move(sources, dest, { force = false, dryRun = false, permanent = false,
     const where = replacedNote(permanent);
     const note = dryRun ? targetNote(planned, target, force, ` (replaces the whole existing folder; ${where})`, ` (overwrites; ${where})`, info) : '';
     return perform(`Move: ${shown?.[0] ?? src} -> ${shown?.[1] ?? target}${note}`, dryRun, () => moveReplacing(src, target, { permanent }));
-  });
+  }, onProgress);
 }
 
 // Copies one item of cp. A copy that fails into a new destination is removed again, as in a move to another drive. In an existing destination nothing can be put back, so the error and the journal say so (#466).
@@ -578,7 +578,7 @@ function copyOne(src, target, force) {
   journal.record('copy', { from: src, to: target, existed });
 }
 
-function copy(sources, dest, { force = false, dryRun = false, info } = {}) {
+function copy(sources, dest, { force = false, dryRun = false, info, onProgress } = {}) {
   if (sources.length > 1 && !(exists(dest) && fs.statSync(dest).isDirectory())) {
     throw new FcError(`To copy several items, the destination must be an existing folder: ${dest}`);
   }
@@ -632,7 +632,7 @@ function copy(sources, dest, { force = false, dryRun = false, info } = {}) {
   return performEach(items, dryRun, ({ src, target }) => {
     const note = dryRun ? targetNote(planned, target, force, ' (merged into the folder, files with the same name are overwritten)', ' (overwrites)', info) : '';
     return perform(`Copy: ${src} -> ${target}${note}`, dryRun, () => copyOne(src, target, force));
-  });
+  }, onProgress);
 }
 
 module.exports = {
