@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const fc = require('../commands');
 const { config } = require('../base');
+const { createGate } = require('../recycleGate');
 
 const WORKER = path.join(__dirname, 'worker.js');
 // It keeps only a few finished jobs so that the result page can be viewed again.
@@ -77,21 +78,26 @@ function createJobs({ workerPath = WORKER, fork = childProcess.fork, now = Date.
       endedAt: null,
       lastProgressAt: null,
       stopRequested: false,
+      // A stop was asked for during a Recycle Bin move: the job process ends itself after the move (#464).
+      finishingRecycle: false,
       lines: [],
       droppedLines: 0,
       outcome: null,
       error: null,
     };
     let child;
+    let gate;
     try {
+      gate = createGate();
       child = fork(workerPath, [], { env, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true });
     } catch (err) {
+      gate?.remove();
       throw new fc.FcError(`Could not start the job process: ${err.message}`);
     }
     active = job;
     let closed;
     const done = new Promise((resolve) => { closed = resolve; });
-    const entry = { child, done, closed, abandon: null };
+    const entry = { child, done, closed, gate, abandon: null };
     children.set(job.id, entry);
     jobs.set(job.id, job);
 
@@ -133,6 +139,7 @@ function createJobs({ workerPath = WORKER, fork = childProcess.fork, now = Date.
       }
       if (active === job) active = null;
       children.delete(job.id);
+      gate.remove();
       entry.closed();
       forget();
     };
@@ -161,16 +168,23 @@ function createJobs({ workerPath = WORKER, fork = childProcess.fork, now = Date.
       childError = err;
       if (child.pid === undefined) settle(null, null, err);
     });
-    child.send({ argv: job.argv, mode, expect });
+    child.send({ argv: job.argv, mode, expect, gate: gate.dir });
     return job;
   }
 
   // It stops a running job: kills the process (tree) and waits for close, which clears the running state. It resolves to the job.
   // A job that is not running (finished, or already stopping and closed) is returned as it is.
-  async function stop(job) {
+  // During a Recycle Bin move nothing is killed, because files could be lost (#464): the job process ends itself after the move, and stop() returns at once with job.finishingRecycle set.
+  // force kills it anyway; the UI asks for a separate confirmation first.
+  async function stop(job, { force = false } = {}) {
     const entry = children.get(job.id);
     if (!entry || job.status !== 'running') return job;
+    const busy = entry.gate.requestStop();
     job.stopRequested = true;
+    if (busy && !force) {
+      job.finishingRecycle = true;
+      return job;
+    }
     let timer;
     // A grandchild (tar.exe, PowerShell) can keep the piped stderr open after the worker died, so it is destroyed to let close fire.
     const killing = killTree(entry.child).then(() => { if (entry.child.stderr) entry.child.stderr.destroy(); });
@@ -181,8 +195,16 @@ function createJobs({ workerPath = WORKER, fork = childProcess.fork, now = Date.
   }
 
   // It stops the running job, if any, and waits for it (used when the server shuts down, #330).
-  async function stopAll() {
-    if (active) await stop(active);
+  // It waits for a running Recycle Bin move without a time limit; onWait is called first in that case.
+  async function stopAll({ onWait } = {}) {
+    if (!active) return;
+    const job = active;
+    const { done } = children.get(job.id);
+    await stop(job);
+    if (job.status === 'running') {
+      onWait?.();
+      await done;
+    }
   }
 
   return {
