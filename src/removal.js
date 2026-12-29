@@ -8,12 +8,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { FcError, remove, recycleBinState, recycleTarget, recycleFiles, batchFailure, FILE_BATCH, permanentDeleteReason, UNKNOWN_RECYCLE_LIMIT, MAX_RECYCLE_PATH } = require('./commands');
+const { safeProgress } = require('./base');
 const { grant, fileStamp, stampVolumeReason } = require('./target');
 const { writeRemovalLog, updateRemovalLog } = require('./removalLog');
 const journal = require('./journal');
 const { hold } = require('./recycleGate');
 const { markerFinder, markerReason } = require('./downloadMarker');
-const { findSidecars } = require('./sidecar');
+const { sidecarFinder } = require('./sidecar');
 
 // A file changed more recently than this may be downloading, so it is kept.
 const RECENT_MS = 5 * 60 * 1000;
@@ -143,8 +144,9 @@ function planSafeRemovals(candidates, access, options = {}) {
 // A sidecar that is itself a candidate or a removal is not added twice. One that fails a check is kept, with the reason, in plan.sidecarKept.
 function attachSidecars(plan, access, { checkedAt, state, maxSize, markerOf, pathProblem }) {
   const listed = new Set(plan.removals.map((removal) => removal.path.toLowerCase()));
+  const find = sidecarFinder();
   for (const removal of plan.removals) {
-    for (const sidecar of findSidecars(removal.path)) {
+    for (const sidecar of find(removal.path)) {
       if (listed.has(sidecar.path.toLowerCase())) continue;
       listed.add(sidecar.path.toLowerCase());
       const of = removal.path;
@@ -292,6 +294,19 @@ function runConfirmedRemoval(plan, result, label, logItems, hooks = {}) {
   return outcome;
 }
 
+// The hooks that pass on what a confirmed removal does, one line per file (#99).
+// Even if the progress display throws, the tally and the handling of the next file carry on (first review). It does not count a file already in the Recycle Bin as a failure.
+function progressHooks(plan, onProgress) {
+  const report = safeProgress(onProgress);
+  if (!report) return {};
+  const relative = (p) => path.relative(plan.target, p) || '.';
+  return {
+    onStart: () => report(`Sending to the Recycle Bin: ${plan.removals.length} (in batches of ${FILE_BATCH})`),
+    onRemoved: (item, step) => report(`${step} Move to the Recycle Bin: ${relative(item.path)}`),
+    onFailed: (item, reason, step) => report(`${step} Failed: ${relative(item.path)} (${reason})`),
+  };
+}
+
 function confirmedRemoval(plan, result, label, logItems, hooks) {
   if (plan.interactive !== true) throw new FcError('Cannot send to the Recycle Bin because it was not confirmed that this is an interactive session. Nothing was deleted.');
   result.confirmed = true;
@@ -379,4 +394,4 @@ function mismatchHints(plan) {
   return plan.recent.map((file) => ({ path: file, reason: 'Held back now because it changed within the last 5 minutes (or has a future time), so it may have been in the list you saw.' }));
 }
 
-module.exports = { sidecarDigest, sidecarLines, sidecarCount, failedCount, mismatchHints, planSafeRemovals, runConfirmedRemoval, holdReason, checkOne, recycleInBatches, recycleFailure, reasonOf, longPathReason, fileIdOf, RECENT_MS, MAX_RECYCLE_SIZE, FILE_BATCH };
+module.exports = { sidecarDigest, sidecarLines, sidecarCount, failedCount, mismatchHints, planSafeRemovals, runConfirmedRemoval, progressHooks, holdReason, checkOne, recycleInBatches, recycleFailure, reasonOf, longPathReason, fileIdOf, RECENT_MS, MAX_RECYCLE_SIZE, FILE_BATCH };

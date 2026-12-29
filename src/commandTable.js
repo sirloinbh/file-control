@@ -30,7 +30,7 @@ const COMMANDS = [
   { name: 'remove-duplicates', usage: 'remove-duplicates <target>', summary: 'show duplicate videos to delete and a confirmation value (with --yes=VALUE, log them and send to the Recycle Bin)', kind: 'whole', yes: true },
   { name: 'find-low-quality', usage: 'find-low-quality <target>', summary: 'find low-quality videos below the resolution or bitrate limit (does not touch files)', kind: 'whole', lowQuality: true },
   { name: 'remove-low-quality', usage: 'remove-low-quality <target>', summary: 'show low-quality videos to delete and a confirmation value (with --yes=VALUE, log them and send to the Recycle Bin)', kind: 'whole', yes: true, lowQuality: true },
-  { name: 'find', usage: 'find <target> [--larger=SIZE] [--ext=a,b]', summary: 'list files by size, age, extension and name, with a total (does not touch files)', kind: 'whole', find: true, older: true },
+  { name: 'find', usage: 'find <target> [--larger=SIZE] [--ext=a,b] [--sort=size] [--top=N]', summary: 'list files by size, age, extension and name, with a total (does not touch files)', kind: 'whole', find: true, older: true, top: true },
   { name: 'sort-by', usage: 'sort-by <target> --by=kind|month', summary: 'move the files directly in the target into folders by kind (Videos, Images, ...) or by modified month (no overwriting; --recursive for subfolders too)', kind: 'whole', sortBy: true, recursive: true },
   { name: 'sort-docs', usage: 'sort-docs <target> [--by=month]', summary: 'move documents into folders by type (PDF, Word, Excel, Slides, HWP, Text); other files stay (no overwriting)', kind: 'whole', sortBy: true, recursive: true },
   { name: 'sort-photos', usage: 'sort-photos <target>', summary: 'move photos into YYYY/YYYY-MM folders by the date taken (modified time if none) and screenshots into Screenshots (no overwriting)', kind: 'whole', recursive: true },
@@ -41,7 +41,7 @@ const COMMANDS = [
   { name: 'remove-junk', usage: 'remove-junk <target> [--older=30d]', summary: 'show the junk files and a confirmation value (with --yes=VALUE, log them and send to the Recycle Bin)', kind: 'whole', yes: true, older: true },
   { name: 'run', usage: 'run <recipe.json> <target>', summary: 'run a saved list of commands on a target, stopping at the first failure (remove steps only preview)', kind: 'whole' },
   { name: 'clean-downloads', usage: 'clean-downloads [folder] [--older=30d]', summary: 'one plan for Downloads (default: the real Downloads folder): junk to the Recycle Bin, photos by date taken, documents by type, the rest by kind; with --yes=VALUE, run it', kind: 'whole', yes: true, older: true },
-  { name: 'du', usage: 'du <target> [--depth=1] [--top=20]', summary: 'show subfolder sizes and file counts, largest first, with a total (does not touch files)', kind: 'whole', du: true },
+  { name: 'du', usage: 'du <target> [--depth=1] [--top=20]', summary: 'show subfolder sizes and file counts, largest first, with a total (does not touch files)', kind: 'whole', du: true, top: true },
   { name: 'ui', usage: 'ui [--port=NUMBER] [--no-open]', summary: 'start the local web UI (127.0.0.1, default port 8109, stop with Ctrl+C)', kind: 'ui' },
 ];
 
@@ -58,10 +58,10 @@ function helpCommandLines() {
 const BASIC_COMMANDS = new Set(COMMANDS.filter((command) => command.kind === 'basic').map((command) => command.name));
 const FORCE_COMMANDS = named('force');
 const PERMANENT_COMMANDS = named('permanent');
-const FIND_FLAGS = ['larger', 'smaller', 'older', 'newer', 'ext', 'name', 'sort'];
+const FIND_FLAGS = ['larger', 'smaller', 'older', 'newer', 'ext', 'name', 'sort', 'top'];
 // Options that carry a value (--name=VALUE) and the command field that allows each one.
 const DU_FLAGS = ['depth', 'top'];
-const VALUE_FLAG_FIELDS = { 'min-height': 'lowQuality', 'min-bitrate': 'lowQuality', by: 'sortBy', run: 'undo', target: 'undo', replace: 'renamePattern', number: 'renamePattern', case: 'renamePattern', ...Object.fromEntries(DU_FLAGS.map((flag) => [flag, 'du'])), ...Object.fromEntries(FIND_FLAGS.map((flag) => [flag, 'find'])), older: 'older' };
+const VALUE_FLAG_FIELDS = { 'min-height': 'lowQuality', 'min-bitrate': 'lowQuality', by: 'sortBy', run: 'undo', target: 'undo', replace: 'renamePattern', number: 'renamePattern', case: 'renamePattern', ...Object.fromEntries(DU_FLAGS.map((flag) => [flag, 'du'])), ...Object.fromEntries(FIND_FLAGS.map((flag) => [flag, 'find'])), older: 'older', top: 'top' };
 const VALUE_FLAGS = new Set(Object.keys(VALUE_FLAG_FIELDS));
 // Options without a value and the command field that allows each one, or null when a rule of its own says where it belongs (#473).
 const SWITCH_FIELDS = { force: 'force', permanent: 'permanent', 'dry-run': null, help: null, 'remove-archives': 'removeArchives', yes: 'yes', 'include-lowercase': 'includeLowercase', recursive: 'recursive', 'date-prefix': 'renamePattern', 'no-sidecars': 'sidecars', list: 'undo' };

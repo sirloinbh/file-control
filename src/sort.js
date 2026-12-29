@@ -12,7 +12,7 @@ const { LEFTOVER, PROJECT_FILE, rejectRepository, rejectProjectAncestor, guardFo
 const { FOLDER_METADATA } = require('./flatten');
 const { listEntries } = require('./walk');
 const { DOWNLOAD_MARKER, markerFinder } = require('./downloadMarker');
-const { sidecarMoves } = require('./sidecar');
+const { sidecarMoves, sidecarFinder } = require('./sidecar');
 const { plural } = require('./plural');
 
 const ext = (name) => path.extname(name).toLowerCase();
@@ -86,9 +86,8 @@ function guardTarget(target, entries) {
 }
 
 // The subtitle and sidecar files of the videos in the list (#426): { sidecar path (lower case) -> video path }. They are not sorted by a rule of their own; they go where their video goes (or stay with it).
-function ownedSidecars(entries, guarded) {
+function ownedSidecars(entries, guarded, findSidecars) {
   const { VIDEO_EXTENSIONS } = require('./video');
-  const { findSidecars } = require('./sidecar');
   const owned = new Map();
   for (const entry of entries) {
     if (entry.type !== 'file' || !VIDEO_EXTENSIONS.has(ext(entry.relative)) || guardOf(entry.relative, guarded) !== undefined) continue;
@@ -127,7 +126,8 @@ function planSortWith(dir, rule, { recursive = false } = {}) {
   // An .exe and a .dll directly in the target are ordinary downloads, so only the subfolders are guarded.
   const guarded = recursive ? guardFolders(target, entries) : new Map();
   const reported = new Set();
-  const owned = ownedSidecars(entries, guarded);
+  const findSidecars = sidecarFinder();
+  const owned = ownedSidecars(entries, guarded, findSidecars);
   const findMarker = markerFinder();
   // It plans one file and returns what became of it: 'moved', 'stay', 'ignored' or 'skipped'. video is the path of the video the file is a sidecar of, when the rule does not concern that video.
   const place = (entry, name, video) => {
@@ -175,7 +175,7 @@ function planSortWith(dir, rule, { recursive = false } = {}) {
       // The sidecars of a video move to the same folder with it. A clash on any of them leaves the whole group in place.
       const group = [{ from, to, folder: decision.folder, name, ...(decision.note === undefined ? {} : { note: decision.note }) }];
       const clash = [];
-      const sidecarsToMove = sidecarMoves(from, to);
+      const sidecarsToMove = sidecarMoves(from, to, findSidecars);
       const downloading = sidecarsToMove.find((move) => unfinishedReason(move.from, findMarker) !== null);
       if (downloading !== undefined) {
         skipped.push({ path: entry.path, reason: `Left in place because its sidecar file ${path.basename(downloading.from)} may still be downloading.` });

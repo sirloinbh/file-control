@@ -17,7 +17,7 @@ const { rejectRepository } = require('./guards');
 const { skipReason, applyRenames, withSidecars } = require('./rename');
 const { isDeviceName } = require('./windowsNames');
 const { markerFinder } = require('./downloadMarker');
-const { findSidecars } = require('./sidecar');
+const { sidecarFinder } = require('./sidecar');
 const { guardedFolders, addHiddenFolders, guardOf, downloadReason, caseOnly, nameKey } = require('./normalizeFiles');
 
 const MAX_NAME = 255;
@@ -161,6 +161,7 @@ function planRenamePattern(dir, options = {}) {
     hiddenChecked = true;
     addHiddenFolders(access.target, guards);
   }));
+  const findSidecars = sidecarFinder();
   for (const entry of files) for (const sidecar of findSidecars(entry.path)) carried.add(sidecar.path.toLowerCase());
   // Each folder is numbered on its own, in name order.
   const byFolder = new Map();
@@ -199,7 +200,7 @@ function planRenamePattern(dir, options = {}) {
   }
   for (const { entry, name } of wanted) planOne(entry, name, access, plan, existing, targets);
   // A name that is taken for a video's subtitle or sidecar file is a problem for the whole run too, not a partial skip.
-  const grouped = withSidecars(plan.renames);
+  const grouped = withSidecars(plan.renames, findSidecars);
   for (const item of grouped.skipped) plan.conflicts.push({ path: item.path, name: path.basename(plan.renames.find((r) => r.from === item.path)?.to ?? item.path), reason: item.reason });
   return plan;
 }

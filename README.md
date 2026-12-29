@@ -38,7 +38,7 @@ You can also run it without installing, with `node bin/fctl.js <command>`.
 | `fctl remove-same-content <target>` | Show the extra copies of identical files to delete and a confirmation value. With `--yes=<confirmation value>`, it writes a record and sends them to the Recycle Bin |
 | `fctl run <recipe.json> <target>` | Run a saved list of commands on a target in order, stopping at the first failure (`--dry-run` previews every step; remove steps only preview) |
 | `fctl du <target> [--depth=N] [--top=N]` | Show each subfolder's total size and file count, largest first, with a total (does not touch any file) |
-| `fctl find <target> [--larger=SIZE] [--smaller=SIZE] [--older=AGE] [--newer=AGE] [--ext=a,b] [--name=GLOB] [--sort=size|date]` | List files that match every condition, with size, date and a total (does not touch any file) |
+| `fctl find <target> [--larger=SIZE] [--smaller=SIZE] [--older=AGE] [--newer=AGE] [--ext=a,b] [--name=GLOB] [--sort=size|date] [--top=N]` | List files that match every condition, with size, date and a total (does not touch any file) |
 | `fctl find-duplicates <target>` | Group videos that have the same name or product number, or the same length (does not touch any file) |
 | `fctl remove-duplicates <target>` | Show the list of duplicate videos to delete and a confirmation value. With `--yes=<confirmation value>`, it writes a record and sends them to the Recycle Bin |
 | `fctl collapse <target>` | Collapse stretches where each folder holds only one folder |
@@ -274,6 +274,8 @@ npm test
 
 ```
 fctl find D:\Videos --larger=1GB --older=180d --ext=mp4,mkv --sort=size
+fctl find D:\Videos --sort=size --top=10
+fctl find D:\Videos --sort=date --top=10
 ```
 
 - **`--larger=SIZE` / `--smaller=SIZE`**: more or less than a size, written as `500` (bytes), `500KB`, `1.5MB`, `1GB` or `1TB`. Units are 1024-based, like the sizes fctl prints. The bounds are exclusive.
@@ -281,8 +283,9 @@ fctl find D:\Videos --larger=1GB --older=180d --ext=mp4,mkv --sort=size
 - **`--ext=a,b`**: only these extensions, with or without the dot, ignoring case.
 - **`--name=GLOB`**: only file names that match the pattern (`*` any run of characters, `?` one character, case ignored), such as `--name=*.part`. It matches the file name, not the folders above it.
 - **`--sort=size|date`**: the largest or the newest first. Without it, files are in path order.
+- **`--top=N`** (default: all): list only the first N files after sorting (#479). For "the largest files" use `--sort=size --top=10`, and for "the newest files" `--sort=date --top=10`. The report says how many more files were not shown, and the last line still counts every match and its total size.
 - The report is one line per file (size, last modified time, path relative to the target) and a last line with the number of matches, the number of files checked, and the total size. Links are not listed and not followed, and a folder that cannot be read is reported as skipped.
-- The target follows the same rules as the other whole-target commands: a protected path or a network path is refused, and only one target is accepted. A bad value (`--larger=big`, `--sort=name`) or conditions that cannot match together (`--larger` not below `--smaller`, `--older` not below `--newer`) are refused before anything is read.
+- The target follows the same rules as the other whole-target commands: a protected path or a network path is refused, and only one target is accepted. A bad value (`--larger=big`, `--sort=name`, `--top=0`) or conditions that cannot match together (`--larger` not below `--smaller`, `--older` not below `--newer`) are refused before anything is read.
 
 ## Show folder sizes
 
@@ -325,7 +328,7 @@ fctl du D:\Videos --depth=2 --top=10
 
 ## Find broken files
 
-`fctl find-broken <target>` only looks at the files under the target. It does not touch files. On a long run it prints "Checked N files so far..." every 100 files (#326).
+`fctl find-broken <target>` only looks at the files under the target. It does not touch files. On a long run it prints "Checked N files so far..." every 100 files (#326), and a line before each tar that is read to the end (#477).
 
 - **Broken**: a video, image, document, or archive file of size 0, a file whose beginning is all zeros or whose content is a web page, and a truncated or structurally damaged video or archive. For the `.tar` family, it is the case where `tar.exe` reported it as truncated or damaged.
 - **Suspicious**: a file that may be fine. A file whose first bytes do not match the extension (only the name changed, or a different packaging such as a password-protected Office document), a file whose structure is intact but has other data attached after it, and an empty file of an unknown format (`__init__.py`, `.gitkeep`, and so on).
@@ -348,7 +351,7 @@ fctl du D:\Videos --depth=2 --top=10
 - **It does not handle repositories.** If the target is a repository folder or contains a repository, it refuses. It does not block an ordinary subfolder of a repository.
 - **Files it keeps**: a file whose latest of the modification, creation, and change times is within 5 minutes (it may be downloading or just copied), a file whose time is in the future, a file that changed after the judgment, a file with a name that cannot be deleted, and a file that has a download tool's marker file beside it.
 - **It does not delete on a volume without a change time** (#184). On exFAT the change time is always the same value, and the creation time does not change by rewriting (#120). So a file rewritten in place with the same size and with the modification time set back evades both the 5-minute protection above and the confirmation-value comparison. So even if the target's drive is a fixed disk, if the file system is FAT, FAT32, or exFAT, or the file system cannot be determined, it reports every file to delete as "Kept" and does not delete. Move it from another PC or copy it to an NTFS volume, then delete. The file system is judged from the volume of the drive letter. Under a volume mount folder, the value of the drive where that folder lives comes out, so it cannot block. `remove-duplicates`, `remove-low-quality`, and `extract-all --remove-archives` are the same.
-- **Progress display** (#99): on a real delete, for each file it reports on standard error how far along it is and the result, like `3/120 Move to the Recycle Bin: a.mp4`. It sends 100 at a time with one PowerShell run (#194), so a progress line appears each time a batch ends. On build 26200 it took 1.0 second for 20, 1.6 seconds for 50, and 5.5 seconds for 200 (when PowerShell was started for each file, 12 seconds for 20 and 27 seconds for 50).
+- **Progress display** (#99): the preview and the real run print the progress of the scan (#477): "Checked N files so far..." every 100 files, and a line before each tar that is read to the end, because that can take minutes. `remove-duplicates` and `remove-low-quality` print it too. On a real delete, for each file it reports on standard error how far along it is and the result, like `3/120 Move to the Recycle Bin: a.mp4`. It sends 100 at a time with one PowerShell run (#194), so a progress line appears each time a batch ends. On build 26200 it took 1.0 second for 20, 1.6 seconds for 50, and 5.5 seconds for 200 (when PowerShell was started for each file, 12 seconds for 20 and 27 seconds for 50).
 - **Even when sent in a batch, it checks again right before deleting** (#194). Node checks each file right before sending the batch, and PowerShell also checks, for each file right before deleting, the real path (that a folder above was not replaced by a junction), that it is still a file, and that its size, change time, and file ID are the same as at the judgment. If even one differs, it does not delete that file and reports a failure. Interrupting a Recycle Bin move midway can lose files, so there is no time limit. For a file whose result PowerShell could not report because it ended midway, it reports "PowerShell did not report a result". Links are refused only if they are symbolic links or junctions, like Node, so files in the OneDrive folder (which carry a reparse attribute) are also deleted. A file with a modification time before 1970 is read differently by Node (v24), so it always remains with "Kept because the file changed after it was judged". `remove-duplicates` and `remove-low-quality` also send in batches the same way (#216).
 - **Right before deleting, it also checks the volume's Recycle Bin setting again** (#236). After the plan-stage judgment (#100), the user may have set the volume's Recycle Bin to "remove immediately" or reduced its maximum size. PowerShell reads the setting once, the first time it meets each volume in a batch, and for each file right before deleting it makes the same judgment as `rm` (whether it is a fixed disk, whether it is remove-immediately, whether the size exceeds the maximum size, and, if the maximum size is unknown, whether it is 1GB or more). If it would be deleted permanently, it does not delete and reports "Not sent to the Recycle Bin" with the reason as a failure.
 - **Files it keeps because they cannot be sent to the Recycle Bin** (#101): a file that is certain to fail on sending is moved to "kept" in the list in advance.
