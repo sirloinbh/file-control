@@ -273,7 +273,7 @@ function reverse(step, view, crossMove = false) {
       if (step.pending && view.exists(step.path)) return irreversible(`${step.path}: the run was killed, and another or a changed file is there now, so nothing was restored. If the run removed the earlier file, it is in the Recycle Bin`);
       if (view.exists(step.path)) return mismatch(`${step.path} exists again, so nothing was restored from the Recycle Bin (undo never overwrites)`);
       if (!view.parentExists(step.path)) return mismatch(`The folder ${path.dirname(step.path)} no longer exists, so ${step.path} was not restored`);
-      if (view.dryRun) return done(`Restore from the Recycle Bin: ${step.path}`);
+      if (view.dryRun) return done(`Restore from the Recycle Bin${step.pending ? ', if it is there' : ''}: ${step.path}`);
       const { status } = restoreFromRecycleBin(step.path, { stamp: step.stamp, time: Date.parse(step.time) });
       const note = step.stamp === undefined ? ' (the journal has no size and time for it, so this is the version deleted last from that path; check that it is the right one)' : '';
       if (status === 'ok') return done(`Restore from the Recycle Bin: ${step.path}${note}`);
