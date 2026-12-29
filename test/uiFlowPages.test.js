@@ -246,8 +246,8 @@ test('the preview page of a --force run lists what will be overwritten, escaped 
     { path: 'D:\\to\\lnk', type: 'link', count: 0, size: 0, digest: 'x', target: 'D:\\t<arget>' },
     { path: 'D:\\to\\new', type: 'missing', count: 0, size: 0, digest: '' },
   ];
-  const render = (command, list) => String(resultPage(jobs, {
-    id: 'p', argv: [command, '--force', 'D:\\a', 'D:\\to'], mode: 'preview', status: 'done', startedAt: 0, endedAt: 1, lines: [], droppedLines: 0, error: null,
+  const render = (command, list, extra = []) => String(resultPage(jobs, {
+    id: 'p', argv: [command, '--force', ...extra, 'D:\\a', 'D:\\to'], mode: 'preview', status: 'done', startedAt: 0, endedAt: 1, lines: [], droppedLines: 0, error: null,
     outcome: { command, report: 'r', result: {}, fingerprint: FP, sources: [], destinations: list },
   }, { specs: [{ ...spec, command }], tokenField: '' }));
   const mv = render('mv', destinations);
@@ -258,6 +258,11 @@ test('the preview page of a --force run lists what will be overwritten, escaped 
   assert.ok(mv.includes('2 items<'));
   assert.ok(mv.includes('D:\\t&lt;arget&gt;') && mv.includes('Only the link is replaced'));
   assert.ok(!mv.includes('D:\\to\\new'), 'a destination that does not exist yet is not listed');
+  // One statement about the replaced items: they go to the Recycle Bin, unless --permanent is given (#481).
+  assert.ok(mv.includes('The replaced items go to the Recycle Bin.') && !mv.includes('cannot be restored'), mv);
+  const permanent = render('mv', destinations, ['--permanent']);
+  assert.ok(permanent.includes('cannot be restored') && !permanent.includes('The replaced items go to the Recycle Bin.'), permanent);
+  assert.ok(render('cp', destinations).includes('cannot be restored'));
   assert.ok(render('cp', destinations).includes('a folder is merged'));
   assert.ok(render('cp', [destinations[3]]).includes('nothing is overwritten'));
 });
