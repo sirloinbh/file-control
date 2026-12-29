@@ -130,6 +130,7 @@ const recycleFiles = (items, options) => (items.length === 0 ? [] : hold(() => r
 
 function moveToRecycleBinNow(target, { permanentHint = false } = {}) {
   const full = recycleTarget(target);
+  const stamp = journal.stampOf(full);
   // In a non-interactive run (a service, a scheduled task), this API deletes permanently without going through the Recycle Bin, so it refuses.
   // On failure, it sends the reason text Windows gave as UTF-16 base64 and ends with 77. stderr comes out in the code page and Korean is garbled (#97).
   // The HResult of the exception comes out as 0x800736B7 for both locked files and folders and cannot separate the reasons, so it is not used.
@@ -163,7 +164,7 @@ function moveToRecycleBinNow(target, { permanentHint = false } = {}) {
     err.message = `Could not send to the Recycle Bin: ${full} (PowerShell exit code ${err.status ?? err.code})`;
     throw err;
   }
-  journal.record('recycle', { path: full });
+  journal.record('recycle', { path: full, stamp });
 }
 
 // The message to report when the Recycle Bin move failed with a Windows reason. If a file in use exists, its name is attached (#97).
@@ -210,37 +211,71 @@ function scriptStartFailure(err, checks, notSent) {
   return undefined;
 }
 
-// It puts an item back where it was deleted from, by its original path. Of several items deleted from the same place with the same name, the latest comes back.
+// It puts an item back where it was deleted from, by its original path (#467).
+// With a stamp (FC_RESTORE_MTIME, and FC_RESTORE_SIZE for a file), only an item with that modification time and size counts, so another version deleted from the same place never comes back instead.
+// Of several that match, the one deleted closest to FC_RESTORE_TIME (ms since 1970) comes back, and a tie or an unknown deletion time is 'ambiguous'.
+// Without a stamp (an old journal), the latest one comes back.
+// The deletion time comes from the $I file that Windows keeps beside each deleted item ($R): 8 bytes version, 8 bytes size, 8 bytes FILETIME. It is in UTC, unlike the text the shell shows.
 // It never overwrites: the caller checks that the original path is free, and 'undelete' on a taken name is refused by the shell here too (the result is then 'failed').
-// Prints one word: ok, notfound, or failed.
+// Prints one word: ok, notfound (nothing deleted from that path), other (only other versions), ambiguous, or failed.
 const RESTORE_SCRIPT = String.raw`if (-not [Environment]::UserInteractive) { exit 75 }
 $t = $env:FC_RESTORE
 $dir = [IO.Path]::GetDirectoryName($t).TrimEnd('\')
 $leaf = [IO.Path]::GetFileName($t)
 $bin = (New-Object -ComObject Shell.Application).NameSpace(10)
-$best = $null; $bestWhen = $null
+$stamped = [bool]$env:FC_RESTORE_MTIME
+function DeletedAt([string]$p) {
+  try {
+    $info = [IO.Path]::Combine([IO.Path]::GetDirectoryName($p), '$I' + [IO.Path]::GetFileName($p).Substring(2))
+    return [long][Math]::Floor([decimal]([BitConverter]::ToInt64([IO.File]::ReadAllBytes($info), 16) - 116444736000000000) / 10000)
+  } catch { return $null }
+}
+function Matches([string]$p) {
+  try {
+    $dir = [IO.Directory]::Exists($p)
+    $e = if ($dir) { [IO.DirectoryInfo]::new($p) } else { [IO.FileInfo]::new($p) }
+    if (-not $e.Exists) { return $false }
+    if ([long][Math]::Truncate([decimal]($e.LastWriteTimeUtc.Ticks - 621355968000000000) / 10000) -ne [long]$env:FC_RESTORE_MTIME) { return $false }
+    if ($env:FC_RESTORE_SIZE) { return (-not $dir) -and ($e.Length -eq [long]$env:FC_RESTORE_SIZE) }
+    return $true
+  } catch { return $false }
+}
+$best = $null; $bestWhen = $null; $seen = $false; $tie = $false
 foreach ($i in $bin.Items()) {
   if (([string]$i.ExtendedProperty('System.Recycle.DeletedFrom')).TrimEnd('\') -ne $dir) { continue }
   $ext = [IO.Path]::GetExtension([string]$i.Path)
   $name = [string]$i.Name
   if ($ext -ne '' -and -not $name.EndsWith($ext, [StringComparison]::OrdinalIgnoreCase)) { $name = $name + $ext }
   if ($name -ne $leaf) { continue }
+  $seen = $true
+  if ($stamped) {
+    if (-not (Matches ([string]$i.Path))) { continue }
+    $at = DeletedAt ([string]$i.Path)
+    $when = if ($at -eq $null) { [long]::MaxValue } else { [Math]::Abs($at - [long]$env:FC_RESTORE_TIME) }
+    if ($best -ne $null -and $when -eq $bestWhen) { $tie = $true }
+    if ($best -eq $null -or $when -lt $bestWhen) { $best = $i; $bestWhen = $when; $tie = $false }
+    continue
+  }
   $when = $i.ExtendedProperty('System.Recycle.DateDeleted')
   if ($best -eq $null -or $when -gt $bestWhen) { $best = $i; $bestWhen = $when }
 }
-if ($best -eq $null) { 'notfound'; exit 0 }
+if ($best -eq $null) { if ($seen) { 'other' } else { 'notfound' }; exit 0 }
+if ($tie) { 'ambiguous'; exit 0 }
 if (Test-Path -LiteralPath $t) { 'failed'; exit 0 }
 $best.InvokeVerb('undelete')
 if (Test-Path -LiteralPath $t) { 'ok' } else { 'failed' }`;
 
-// Restores one item from the Recycle Bin to its original path. It returns { status: 'ok' | 'notfound' | 'failed' }.
-function restoreNow(target, { script = RESTORE_SCRIPT } = {}) {
+const RESTORE_STATUS = new Set(['ok', 'notfound', 'other', 'ambiguous']);
+
+// Restores one item from the Recycle Bin to its original path. stamp is what journal.stampOf gave before the item went, and time (ms) is when it went.
+// It returns { status: 'ok' | 'notfound' | 'other' | 'ambiguous' | 'failed' }.
+function restoreNow(target, { stamp, time, script = RESTORE_SCRIPT } = {}) {
   const full = path.resolve(target);
   if (!config.isWindows) throw new FcError('Restoring from the Recycle Bin works only on Windows.');
   let output;
   try {
     output = childProcess.execFileSync(config.powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
-      env: { ...process.env, FC_RESTORE: full },
+      env: { ...process.env, FC_RESTORE: full, FC_RESTORE_MTIME: String(stamp?.mtimeMs ?? ''), FC_RESTORE_SIZE: String(stamp?.size ?? ''), FC_RESTORE_TIME: String(time || 0) },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 60 * 1000,
@@ -250,7 +285,7 @@ function restoreNow(target, { script = RESTORE_SCRIPT } = {}) {
     throw new FcError(`Could not restore from the Recycle Bin: ${full} (${err.code ?? `PowerShell exit code ${err.status}`})`);
   }
   const status = String(output).trim().split(/\r?\n/).pop();
-  const answer = status === 'ok' || status === 'notfound' ? status : 'failed';
+  const answer = RESTORE_STATUS.has(status) ? status : 'failed';
   if (answer === 'ok') journal.record('restore', { path: full });
   return { status: answer };
 }
@@ -303,6 +338,7 @@ foreach ($line in $input) {
 }`;
 
 function recycleEmptyFoldersNow(folders, { allowedNames = [], timeoutMs = 30 * 1000 + folders.length * 1000, script = RECYCLE_FOLDERS_SCRIPT } = {}) {
+  const stamps = new Map(folders.map((folder) => [folder, journal.stampOf(folder)]));
   const input = folders.map((folder) => Buffer.from(folder, 'utf16le').toString('base64')).join('\n') + '\n';
   let output;
   let timedOut = false;
@@ -329,7 +365,7 @@ function recycleEmptyFoldersNow(folders, { allowedNames = [], timeoutMs = 30 * 1
     const match = /^(\w+) ([A-Za-z0-9+/=]+)$/.exec(line.trim());
     if (match && FOLDER_BATCH_STATUS.has(match[1])) done.set(Buffer.from(match[2], 'base64').toString('utf16le'), match[1]);
   }
-  for (const [folder, status] of done) if (status === 'ok') journal.record('recycle', { path: folder });
+  for (const [folder, status] of done) if (status === 'ok') journal.record('recycle', { path: folder, stamp: stamps.get(folder) });
   let first = true;
   return folders.map((folder) => {
     if (done.has(folder)) return { path: folder, status: done.get(folder) };
@@ -497,6 +533,7 @@ foreach ($line in $input) {
 
 function recycleFilesNow(items, { script = RECYCLE_FILES_SCRIPT } = {}) {
   const b64 = (p) => Buffer.from(p, 'utf16le').toString('base64');
+  const stamps = new Map(items.map((item) => [item.path, journal.stampOf(item.path)]));
   const input = items.map((item) => `${b64(item.path)} ${item.stamp}${item.keep ? ` ${b64(item.keep.path)} ${item.keep.stamp}` : ''}`).join('\n') + '\n';
   let output;
   let failure;
@@ -522,7 +559,7 @@ function recycleFilesNow(items, { script = RECYCLE_FILES_SCRIPT } = {}) {
     const reason = decodeReason(match[3]);
     done.set(Buffer.from(match[2], 'base64').toString('utf16le'), { status: match[1], reason: match[1] === 'permanent' ? refusalReason(reason) : reason });
   }
-  for (const [file, { status }] of done) if (status === 'ok') journal.record('recycle', { path: file });
+  for (const [file, { status }] of done) if (status === 'ok') journal.record('recycle', { path: file, stamp: stamps.get(file) });
   return items.map((item) => ({ path: item.path, ...(done.get(item.path) ?? { status: 'unknown', reason: failure ?? 'PowerShell did not report a result' }) }));
 }
 
@@ -774,6 +811,7 @@ module.exports = {
   RECYCLE_SCRIPT,
   RECYCLE_STATE_SCRIPT,
   RECYCLE_STATES_SCRIPT,
+  RESTORE_SCRIPT,
   UNKNOWN_RECYCLE_LIMIT,
   bareDeviceInside,
   busyInside,
