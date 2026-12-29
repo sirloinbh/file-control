@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
 const { FcError, formatSize, list } = require('../../commands');
-const { protectedPathReason, trailingDotOrSpacePart, TRAILING_DOT_OR_SPACE } = require('../protectedPath');
+const { protectedPathReason, trailingDotOrSpacePart, isFullPath, TRAILING_DOT_OR_SPACE } = require('../protectedPath');
 const { html } = require('../html');
 const { page, alertBox, summaryCards, table, badge } = require('../layout');
 const { pathInput } = require('../pickPage');
@@ -48,7 +48,7 @@ function readablePath(value, label) {
   if (/[\0\r\n]/.test(text)) throw new FcError(`${label} cannot contain a line break: ${JSON.stringify(text)}`);
   // A name starting with a dash would be read as an option by the command.
   if (/^[-–—]/.test(text)) throw new FcError(`${label} cannot start with a dash: ${text}`);
-  if (!path.isAbsolute(text)) throw new FcError(`${label} must be a full path such as C:\\Users\\you\\Downloads\\a.txt: ${text}`);
+  if (!isFullPath(text)) throw new FcError(`${label} must be a full path such as C:\\Users\\you\\Downloads\\a.txt: ${text}`);
   if (process.platform === 'win32' && /^[\\/]{2}/.test(text) && !/^\\\\\?\\[A-Za-z]:/.test(text)) {
     throw new FcError(`Network and device paths are not used: ${text}`);
   }

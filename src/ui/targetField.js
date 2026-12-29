@@ -5,7 +5,7 @@
 const path = require('node:path');
 const { FcError } = require('../commands');
 const { html } = require('./html');
-const { refuseProtected, trailingDotOrSpacePart } = require('./protectedPath');
+const { refuseProtected, trailingDotOrSpacePart, isFullPath } = require('./protectedPath');
 
 const TARGET_FIELD = { name: 'target', label: 'Target folder', kind: 'path' };
 
@@ -16,7 +16,7 @@ function checkedTarget(value) {
   if (text === '') throw new FcError('Enter a target folder.');
   if (/[\0\r\n]/.test(text)) throw new FcError(`The target folder cannot contain a line break: ${JSON.stringify(text)}`);
   if (/^[-–—]/.test(text)) throw new FcError(`The target folder cannot start with a dash: ${text}`);
-  if (!path.isAbsolute(text)) throw new FcError(`The target folder must be a full path such as C:\\Users\\you\\Downloads: ${text}`);
+  if (!isFullPath(text)) throw new FcError(`The target folder must be a full path such as C:\\Users\\you\\Downloads: ${text}`);
   if (process.platform === 'win32' && /^[\\/]{2}/.test(text) && !/^\\\\\?\\[A-Za-z]:/.test(text)) throw new FcError(`Network and device paths are not used: ${text}`);
   const full = path.resolve(text);
   const bad = trailingDotOrSpacePart(full);

@@ -25,6 +25,13 @@ const MAX_COMPONENTS = 1000;
 
 class Unchecked extends Error {}
 
+// Whether text is a full path. On Windows it must name its drive: \Videos is absolute for Node, but it means the drive fctl ui was started on, which the browser does not show (#457).
+// Network and device paths count as full here; the callers refuse them with a message of their own.
+function isFullPath(text) {
+  if (process.platform !== 'win32') return path.isAbsolute(text);
+  return /^(?:[A-Za-z]:[\\/]|[\\/]{2})/.test(text);
+}
+
 // The first component of an absolute path p that ends with a dot or a space, or undefined. Only Windows reads such names differently.
 function trailingDotOrSpacePart(p) {
   if (process.platform !== 'win32') return undefined;
@@ -121,4 +128,4 @@ function refuseProtected(p, label) {
   return p;
 }
 
-module.exports = { protectedPathReason, refuseProtected, plainTarget, trailingDotOrSpacePart, TRAILING_DOT_OR_SPACE };
+module.exports = { protectedPathReason, refuseProtected, plainTarget, trailingDotOrSpacePart, TRAILING_DOT_OR_SPACE, isFullPath };

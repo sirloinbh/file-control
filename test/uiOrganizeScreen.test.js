@@ -241,7 +241,7 @@ test('a target in a settings folder of the user is refused before a job starts (
 test('every target must be a full local path, as on the other screens (#457)', () => {
   const dir = makeTree(['a.mp4']);
   for (const spec of organize.specs) {
-    for (const target of ['.', 'Videos', '-x', '--yes=1', `${dir}\nx`, ...(process.platform === 'win32' ? ['C:\\Windows', `${dir}.`, '\\\\server\\share'] : [])]) {
+    for (const target of ['.', 'Videos', '-x', '--yes=1', `${dir}\nx`, ...(process.platform === 'win32' ? ['\\Videos', '/Videos', 'C:Videos', 'C:\\Windows', `${dir}.`, '\\\\server\\share'] : [])]) {
       assert.throws(() => spec.toArgv({ target }), /target folder|Network and device paths/i, `${spec.command} ${target}`);
     }
     assert.deepStrictEqual(spec.toArgv({ target: ` ${dir} ` }), [spec.command, '--', dir]);
