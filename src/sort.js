@@ -131,6 +131,11 @@ function planSortWith(dir, rule, { recursive = false } = {}) {
   const findMarker = markerFinder();
   // It plans one file and returns what became of it: 'moved', 'stay', 'ignored' or 'skipped'. video is the path of the video the file is a sidecar of, when the rule does not concern that video.
   const place = (entry, name, video) => {
+    const unfinished = unfinishedReason(entry.path, findMarker);
+    if (unfinished !== null) {
+      skipped.push({ path: entry.path, reason: unfinished });
+      return 'skipped';
+    }
     try {
       const from = access.read(entry.path);
       const stat = fs.lstatSync(from);
@@ -221,11 +226,6 @@ function planSortWith(dir, rule, { recursive = false } = {}) {
     if (FOLDER_METADATA.test(name)) continue;
     if (LEFTOVER.test(name)) {
       skipped.push({ path: entry.path, reason: 'Left in place because it is a leftover of a failed move and must stay where the message said.' });
-      continue;
-    }
-    const unfinished = unfinishedReason(entry.path, findMarker);
-    if (unfinished !== null) {
-      skipped.push({ path: entry.path, reason: unfinished });
       continue;
     }
     fates.set(entry.path, place(entry, name));

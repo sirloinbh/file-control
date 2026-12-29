@@ -151,3 +151,13 @@ test('the photo of a Live Photo pair is moved by its date taken, and a thumbnail
   assert.match(out, /Skipped: clip\.jpg \(Left with its video clip\.mp4 because it has no date taken/);
   assert.deepStrictEqual(listAll(dir), ['2023', '2023/2023-05', '2023/2023-05/IMG_0001.JPG', 'IMG_0001.MOV', 'clip.jpg', 'clip.mp4', 'clip.srt']);
 });
+
+test('a photo next to a video stays while it is still being downloaded (#469)', () => {
+  const dir = tempDir();
+  put(dir, 'a.jpg', samples.jpeg('2023:05:09 08:00:00'));
+  put(dir, 'a.jpg.aria2', 'control');
+  put(dir, 'a.mp4', 'video');
+  const plan = sortPhotos(dir, { dryRun: true });
+  assert.deepStrictEqual(plan.moved, []);
+  assert.deepStrictEqual(plan.skipped.map((item) => path.basename(item.path)).sort(), ['a.jpg', 'a.jpg.aria2']);
+});
