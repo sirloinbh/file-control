@@ -145,7 +145,10 @@ function isOwnName(target, dest) {
   const name = path.basename(dest);
   if (name === path.basename(target) || !isSameItem(target, dest)) return false;
   if (fs.lstatSync(target).nlink === 1) return true;
-  return name.toLowerCase() === path.basename(target).toLowerCase() && !fs.readdirSync(path.dirname(path.resolve(target))).includes(name);
+  // The typed case can differ from the one on disk, so the entries are counted without case: only one means both spellings name it.
+  const lower = name.toLowerCase();
+  if (lower !== path.basename(target).toLowerCase()) return false;
+  return fs.readdirSync(path.dirname(path.resolve(target))).filter((entry) => entry.toLowerCase() === lower).length === 1;
 }
 
 // Before anything moves, the item that --force replaces must be able to go to the Recycle Bin (the preview too), as rm checks (#311).
