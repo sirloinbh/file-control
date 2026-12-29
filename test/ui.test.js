@@ -83,6 +83,10 @@ test('공통 부품: 표는 경로를 이스케이프하고 빈 표에는 안내
   assert.ok(out.includes('<span class="badge badge-ok">Moved</span>'));
   assert.ok(out.includes('<span class="badge badge-skip">Skipped</span>'));
   assert.ok(out.includes('<span class="badge badge-error">실패: 잠김</span>'));
+  // Each cell names its column for the narrow layout, and a badge can wrap (#486).
+  assert.ok(out.includes('<td data-label="상태"><span class="badge badge-ok">'));
+  assert.ok(table([{ label: '"<a>' }, { label: '' }], [['x', 'y']]).text.includes('<td data-label="&quot;&lt;a&gt;">x</td><td>y</td>'));
+  assert.doesNotMatch(/\.badge \{[^}]*\}/.exec(String(page({ title: 't' })))[0], /nowrap/);
   assert.ok(table([{ label: 'a' }, { label: 'b' }], []).text.includes('<td class="empty" colspan="2">No items.</td>'));
   assert.ok(summaryCards([{ label: '이동', value: 3, tone: 'ok' }, { label: '<실패>', value: 0 }]).text.includes('<div class="card card-ok"><div class="value">3</div><div class="label">이동</div></div><div class="card"><div class="value">0</div><div class="label">&lt;실패&gt;</div></div>'));
   assert.strictEqual(alertBox('error', '<잠김>').text, '<div class="alert alert-error" role="alert">&lt;잠김&gt;</div>');

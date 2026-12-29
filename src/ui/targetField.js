@@ -5,14 +5,14 @@
 const path = require('node:path');
 const { FcError } = require('../commands');
 const { html } = require('./html');
-const { refuseProtected, trailingDotOrSpacePart, isFullPath } = require('./protectedPath');
+const { refuseProtected, trailingDotOrSpacePart, isFullPath, unquotePath } = require('./protectedPath');
 
 const TARGET_FIELD = { name: 'target', label: 'Target folder', kind: 'path' };
 
 // The target folder (#329): a full local path that is not in a protected place, with no dash at the start (it would be read as an option).
 // The server's own current folder means nothing in a browser, so a relative path such as . is refused, as on the file screens.
 function checkedTarget(value) {
-  const text = typeof value === 'string' ? value.trim() : '';
+  const text = unquotePath(value);
   if (text === '') throw new FcError('Enter a target folder.');
   if (/[\0\r\n]/.test(text)) throw new FcError(`The target folder cannot contain a line break: ${JSON.stringify(text)}`);
   if (/^[-–—]/.test(text)) throw new FcError(`The target folder cannot start with a dash: ${text}`);

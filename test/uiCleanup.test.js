@@ -20,7 +20,7 @@ function tempDir() {
 
 // Runs the real command and carries the result as JSON, the same as the screen receives it.
 const run = (argv) => toPlain(execute(argv));
-const rows = (body) => [...String(body).matchAll(/<tr><td>(.*?)<\/td><\/tr>/g)].map((m) => m[1].split('</td><td>'));
+const rows = (body) => [...String(body).matchAll(/<tr><td[^>]*>(.*?)<\/td><\/tr>/g)].map((m) => m[1].split(/<\/td><td[^>]*>/));
 const T = path.join('D:\\', 'v');
 const p = (...parts) => path.join(T, ...parts);
 
@@ -33,7 +33,7 @@ test('find-broken screen: broken and suspect in a table, undetermined and skippe
   fs.writeFileSync(path.join(dir, 'bad&1.zip'), 'not a zip');
   fs.writeFileSync(path.join(dir, 'ok.txt'), 'text');
   const body = String(findBrokenView(run(['find-broken', dir])));
-  assert.match(body, /<td>bad&amp;1\.zip<\/td><td><span class="badge badge-warning">Suspect<\/span><\/td><td>9 ?B<\/td><td>[^<]+/);
+  assert.match(body, /<td[^>]*>bad&amp;1\.zip<\/td><td[^>]*><span class="badge badge-warning">Suspect<\/span><\/td><td[^>]*>9 ?B<\/td><td[^>]*>[^<]+/);
   assert.match(body, /<div class="value">1<\/div><div class="label">Suspect/);
   assert.doesNotMatch(body, /Files that were not judged/);
 
@@ -86,7 +86,7 @@ test('find-duplicates screen: each group splits the file to keep from the delete
   assert.match(view, /alert-warning[^>]*>The lengths differ/);
   // An alsoNamed group repeats a name group, so it is not shown twice.
   assert.strictEqual((view.match(/<h3>/g) ?? []).length, 2);
-  assert.match(view, /<td>A-1 B-2\.mp4<\/td><td><span class="badge badge-skip">Several numbers<\/span><\/td><td>Several numbers: A-1, B-2<\/td>/);
+  assert.match(view, /<td[^>]*>A-1 B-2\.mp4<\/td><td[^>]*><span class="badge badge-skip">Several numbers<\/span><\/td><td[^>]*>Several numbers: A-1, B-2<\/td>/);
 });
 
 test('find-low-quality screen: shows the criteria and the resolution and bitrate columns (#259)', () => {
@@ -107,7 +107,7 @@ test('find-low-quality screen: shows the criteria and the resolution and bitrate
   assert.deepStrictEqual(first.slice(0, 4), ['s.mp4', '640x352 (shown as 626x352)', '812kbps', '1:01']);
   assert.match(first[4], /^2(\.0)? ?KB$/);
   assert.strictEqual(first[5], 'short side 352 px, bitrate 812kbps');
-  assert.match(body, /<td>a\.avi<\/td><td><span class="badge badge-warning">Undetermined/);
+  assert.match(body, /<td[^>]*>a\.avi<\/td><td[^>]*><span class="badge badge-warning">Undetermined/);
 });
 
 test('remove-broken screen: the preview lists what to delete, a changed list is an error, and a finished run shows the Recycle Bin result and the log location (#259)', () => {
@@ -123,7 +123,7 @@ test('remove-broken screen: the preview lists what to delete, a changed list is 
   assert.strictEqual(table[0][3], 'truncated');
   assert.match(table[1][1], /Kept/);
   assert.strictEqual(table[1][3], kept.reason);
-  assert.match(preview, /<td>s\.zip<\/td><td><span class="badge badge-warning">Suspect \(not deleted\)/);
+  assert.match(preview, /<td[^>]*>s\.zip<\/td><td[^>]*><span class="badge badge-warning">Suspect \(not deleted\)/);
   assert.doesNotMatch(preview, /Removal log/);
 
   const mismatch = String(removeView(toPlain({ command: 'remove-broken', result: { ...base, removals: [removal], kept: [], mismatch: true } })));

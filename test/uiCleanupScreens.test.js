@@ -121,7 +121,7 @@ test('remove-broken: the preview shows the list and a Run form without a code fi
 
   const preview = runJob(argv, { mode: 'preview' });
   assert.match(preview.body, /Nothing is deleted yet/);
-  assert.match(preview.body, /<td>bad\.mp4<\/td>/);
+  assert.match(preview.body, /<td[^>]*>bad\.mp4<\/td>/);
   assert.match(preview.body, /action="\/cleanup\/remove-broken\/run"/);
   assert.match(preview.body, /name="fingerprint" value="[0-9a-f]{64}"/);
   assert.doesNotMatch(preview.body, /name="yes"|name="code"|confirm/i, 'the user is never asked to type a confirmation code');
@@ -131,7 +131,7 @@ test('remove-broken: the preview shows the list and a Run form without a code fi
   const stale = runJob(argv, { mode: 'run', expect: preview.outcome.fingerprint });
   assert.strictEqual(stale.outcome.repreview, true);
   assert.match(stale.body, /folder changed after the preview/);
-  assert.match(stale.body, /<td>bad2\.mp4<\/td>/);
+  assert.match(stale.body, /<td[^>]*>bad2\.mp4<\/td>/);
   assert.deepStrictEqual(recycled, []);
   assert.ok(fs.existsSync(path.join(dir, 'bad.mp4')));
 
@@ -226,7 +226,7 @@ test('HTTP: find-broken shows a result table and changes nothing; there is no Ru
   const { post, finish } = await serve(t);
   const result = await finish(await post('/cleanup/find-broken/start', { target: dir }));
   assert.strictEqual(result.job.mode, undefined);
-  assert.match(result.body, /<td>bad&amp;1\.zip<\/td>/);
+  assert.match(result.body, /<td[^>]*>bad&amp;1\.zip<\/td>/);
   assert.match(result.body, /Suspect/);
   assert.doesNotMatch(result.body, /name="fingerprint"/);
   assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['bad&1.zip', 'ok.txt']);
@@ -249,7 +249,7 @@ test('HTTP: find passes the search conditions and shows the matches and the tota
   const { post, finish } = await serve(t);
   const result = await finish(await post('/cleanup/find/start', { target: dir, larger: '1KB', ext: 'txt', sort: 'size' }));
   assert.deepStrictEqual(result.job.argv, ['find', '--larger=1KB', '--ext=txt', '--sort=size', '--', dir]);
-  assert.match(result.body, /<td>a&amp;1\.txt<\/td>/);
+  assert.match(result.body, /<td[^>]*>a&amp;1\.txt<\/td>/);
   assert.doesNotMatch(result.body, /small\.txt/);
   assert.doesNotMatch(result.body, /big\.mp4/);
   assert.match(result.body, /2\.0KB/);
@@ -288,7 +288,7 @@ test('HTTP: remove-broken preview, then a folder change makes the run show a new
   assert.strictEqual(preview.job.mode, 'preview', preview.body);
   const first = fingerprintOf(preview.body);
   assert.ok(first, preview.body);
-  assert.match(preview.body, /<td>bad\.mp4<\/td>/);
+  assert.match(preview.body, /<td[^>]*>bad\.mp4<\/td>/);
   assert.match(preview.body, /Send to the Recycle Bin/);
   assert.doesNotMatch(preview.body, /name="(yes|code)"/);
 
@@ -296,7 +296,7 @@ test('HTTP: remove-broken preview, then a folder change makes the run show a new
   const stale = await finish(await post('/cleanup/remove-broken/run', { target: dir, fingerprint: first }));
   assert.strictEqual(stale.job.outcome.repreview, true, stale.body);
   assert.match(stale.body, /folder changed after the preview/);
-  assert.match(stale.body, /<td>bad2\.mp4<\/td>/);
+  assert.match(stale.body, /<td[^>]*>bad2\.mp4<\/td>/);
   assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['bad.mp4', 'bad2.mp4', 'good.txt'], 'a stale run deletes nothing');
   assert.notStrictEqual(fingerprintOf(stale.body), first);
 
@@ -333,7 +333,7 @@ test('remove-broken: the web screen names the sidecars and shows the same counts
   const argv = spec('remove-broken').toArgv({ target: dir });
   const preview = runJob(argv, { mode: 'preview' });
   assert.match(preview.body, /Check the 1 file and 2 sidecar files below/);
-  const rowOf = (body, name) => body.match(/<tr>.*?<\/tr>/gs).find((row) => row.includes(`<td>${name}</td>`));
+  const rowOf = (body, name) => body.match(/<tr>.*?<\/tr>/gs).find((row) => row.includes(`>${name}</td>`));
   for (const name of ['bad.srt', 'bad.jpg']) {
     assert.match(rowOf(preview.body, name), /To delete/);
     assert.match(rowOf(preview.body, name), /Subtitle or sidecar file of bad\.mp4/);
@@ -367,5 +367,5 @@ test('a kept sidecar is named with its reason (#480)', () => {
   assert.match(body, /a\.srt<\/td>.*Kept because it changed just now\./s);
   // A planned sidecar the run did not get to stays in the table, like a video (#309).
   const cut = { ...result, confirmed: true, removed: result.removals, removedSidecars: [], sidecars: [{ path: 'D:\\v\\a.nfo', of: 'D:\\v\\a.mp4', size: 3, reason: 'sidecar of a.mp4' }] };
-  assert.match(String(cleanup.views['remove-broken']({ command: 'remove-broken', result: cut })), /a\.nfo<\/td><td><span[^>]*>Not attempted/);
+  assert.match(String(cleanup.views['remove-broken']({ command: 'remove-broken', result: cut })), /a\.nfo<\/td><td[^>]*><span[^>]*>Not attempted/);
 });

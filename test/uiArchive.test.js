@@ -60,7 +60,7 @@ function outcome(fields) {
   });
 }
 
-const rows = (body) => [...String(body).matchAll(/<tr><td>(.*?)<\/td><\/tr>/g)].map((m) => m[1].split('</td><td>'));
+const rows = (body) => [...String(body).matchAll(/<tr><td[^>]*>(.*?)<\/td><\/tr>/g)].map((m) => m[1].split(/<\/td><td[^>]*>/));
 
 test('extractAllView shows the extracted folder, the original handling and the skip and failure reasons per archive (#258)', () => {
   const body = String(extractAllView(outcome()));

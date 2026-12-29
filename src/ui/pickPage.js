@@ -11,6 +11,7 @@
 const { FcError, formatSize } = require('../commands');
 const { html } = require('./html');
 const { page, table, badge, summaryCards } = require('./layout');
+const { unquotePath } = require('./protectedPath');
 const { KEPT_ID } = require('./keptForms');
 const { listDrives, commonPlaces, browseFolder } = require('./folders');
 
@@ -45,7 +46,7 @@ function pathInput({ name = 'target', label = 'Target folder', value = '', retur
   if (!FIELD_NAME.test(name)) throw new Error(`Not an input field name: ${name}`);
   if (!RETURN_PATH.test(returnTo)) throw new Error(`Not a return page address: ${returnTo}`);
   const button = choose === undefined
-    ? html`<a href="${pickUrl({ dir: value || undefined, returnTo, field: name })}">Choose folder</a>`
+    ? html`<a href="${pickUrl({ dir: unquotePath(value) || undefined, returnTo, field: name })}">Choose folder</a>`
     : html`<button type="submit" formaction="${choose}" name="choose" value="${name}">Choose folder</button>`;
   return html`<p><label>${label}<br><input type="text" name="${name}" value="${value}" size="60" spellcheck="false"></label> ${button}</p>`;
 }
@@ -73,7 +74,8 @@ ${table([{ label: 'Place', width: '25%' }, { label: 'Path' }], places.map((place
 ${table([{ label: 'Drive' }], drives.map((drive) => [link(drive)]), { empty: 'No drives found.' })}`;
 }
 
-// Folder screen: the location, go up, pick, and the subfolder list.
+// Folder screen: the location, go up, pick, and the subfolder list. The note about folders that are not listed and the name filter come before the list,
+// so that a keyboard user does not have to pass up to 2,000 links to reach them (#487).
 function folderBody(query, folder) {
   const link = (dir, text = dir) => html`<a href="${pickUrl({ ...query, dir })}">${text}</a>`;
   // Opening a subfolder clears the name filter (it belongs to the folder it was typed in); the other links keep it (#356).
@@ -87,18 +89,18 @@ function folderBody(query, folder) {
       : '';
   const rows = folder.folders.map((child) => [
     child.link ? html`${enter(child.path, child.name)} <span class="muted">link -> ${child.target ?? '?'}</span>` : enter(child.path, child.name),
-    child.protected === null ? (canReturn ? html`<a href="${chosenUrl({ ...query, dir: child.choosePath ?? child.path })}">Choose</a>` : '') : html`${badge('warning', 'Cannot choose')} <span class="muted">${child.protected}</span>`,
+    child.protected === null ? (canReturn ? html`<a href="${chosenUrl({ ...query, dir: child.choosePath ?? child.path })}" aria-label="Choose ${child.name}">Choose</a>` : '') : html`${badge('warning', 'Cannot choose')} <span class="muted">${child.protected}</span>`,
   ]);
   const otherLinks = (folder.links ?? []).length === 0 ? '' : html`<h2>Links that cannot be entered</h2>
-${table([{ label: 'Link', width: '40%' }, { label: 'Target' }, { label: '' }], folder.links.map((l) => [l.name, l.target ?? '?', badge(l.linkTo === 'file' ? 'skipped' : 'warning', { broken: 'Broken link', unreadable: 'Unreadable link' }[l.linkTo] ?? 'Link to a file')]), { empty: '' })}`;
+${table([{ label: 'Link', width: '40%' }, { label: 'Target' }, { label: 'Kind' }], folder.links.map((l) => [l.name, l.target ?? '?', badge(l.linkTo === 'file' ? 'skipped' : 'warning', { broken: 'Broken link', unreadable: 'Unreadable link' }[l.linkTo] ?? 'Link to a file')]), { empty: '' })}`;
   return html`<p><code>${folder.path}</code></p>
 <p>${up}</p>
 ${choose}
 ${summaryCards([{ label: 'Folders', value: folder.folders.length + (folder.hiddenFolders ?? 0) }, { label: 'Files', value: folder.files }, { label: 'File size', value: formatSize(folder.size) }])}
-${table([{ label: 'Folder', width: '60%' }, { label: '' }], rows, { empty: 'No subfolders.' })}
-${otherLinks}
 ${folder.hiddenFolders > 0 ? html`<p class="muted">Too many folders, so only the first ${folder.folders.length} are shown (${folder.hiddenFolders} more).</p>` : ''}
-${filterForm(query, folder)}`;
+${filterForm(query, folder)}
+${table([{ label: 'Folder', width: '60%' }, { label: 'Action' }], rows, { empty: 'No subfolders.' })}
+${otherLinks}`;
 }
 
 // The name filter (#356): shown when the folder has more subfolders than are listed, and while a filter is active so it can be changed or cleared.
@@ -107,7 +109,7 @@ function filterForm(query, folder) {
   if (!(folder.hiddenFolders > 0) && query.filter === '') return '';
   return html`<form method="get" action="${PICK_PATH}">
 <input type="hidden" name="dir" value="${folder.path}">${query.returnTo !== null ? html`<input type="hidden" name="return" value="${query.returnTo}"><input type="hidden" name="field" value="${query.field}">` : ''}${query.kept ? html`<input type="hidden" name="kept" value="${query.kept}">` : ''}
-<label>Show only folders whose name contains<br><input type="text" name="filter" value="${query.filter}" size="30" maxlength="${MAX_FILTER}" spellcheck="false"></label> <button type="submit">Filter</button>
+<p><label>Show only folders whose name contains<br><input type="text" name="filter" value="${query.filter}" size="30" maxlength="${MAX_FILTER}" spellcheck="false"></label> <button type="submit">Filter</button></p>
 </form>`;
 }
 

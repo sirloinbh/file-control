@@ -13,16 +13,13 @@ const { FcError } = require('../../commands');
 const { html } = require('../html');
 const { page, table, alertBox } = require('../layout');
 const { describeArchiveFormat, extractAllView, unzipDest, unzipSpace } = require('../archive');
-const { refuseProtected, trailingDotOrSpacePart, isFullPath } = require('../protectedPath');
+const { refuseProtected, trailingDotOrSpacePart, isFullPath, unquotePath } = require('../protectedPath');
 
 const AREA = '/archive';
 
-// One path per line. Blank lines are dropped and a pair of double quotes around a path (copied with "Copy as path") is removed.
-// A pair of double quotes around one path is removed.
-const unquote = (text) => String(text).trim().replace(/^"(.*)"$/, '$1').trim();
-
+// One path per line. Blank lines are dropped.
 function parseLines(text) {
-  return String(text).split(/\r?\n/).map((line) => line.trim().replace(/^"(.*)"$/, '$1').trim()).filter((line) => line !== '');
+  return String(text).split(/\r?\n/).map(unquotePath).filter((line) => line !== '');
 }
 
 // A path field after unquoting: a full local path, normalized, and not in a protected place. The server's own current folder means nothing to a
@@ -56,7 +53,7 @@ const specs = [
       { name: 'force', label: 'Overwrite the archive if it already exists', kind: 'checkbox' },
     ],
     toArgv(values) {
-      const archive = unquote(values.archive);
+      const archive = unquotePath(values.archive);
       const sources = parseLines(values.sources);
       if (archive === '') throw new FcError('Enter the archive file to create.');
       if (sources.length === 0) throw new FcError('Enter at least one file or folder to compress.');
@@ -74,8 +71,8 @@ const specs = [
       { name: 'force', label: 'Overwrite files that already exist in the folder with the same name (the old content cannot be restored)', kind: 'checkbox' },
     ],
     toArgv(values) {
-      const archive = unquote(values.archive);
-      const dest = unquote(values.dest);
+      const archive = unquotePath(values.archive);
+      const dest = unquotePath(values.dest);
       if (archive === '') throw new FcError('Enter the archive file to extract.');
       const checked = checkedPath(archive, 'The archive');
       // An empty folder means a folder named after the archive next to it; that folder is checked too.
@@ -93,7 +90,7 @@ const specs = [
       { name: 'removeArchives', label: 'Send each archive to the Recycle Bin after it was extracted and checked (--remove-archives)', kind: 'checkbox' },
     ],
     toArgv(values) {
-      const target = unquote(values.target);
+      const target = unquotePath(values.target);
       if (target === '') throw new FcError('Enter the folder to look in.');
       return ['extract-all', ...(values.removeArchives ? ['--remove-archives'] : []), '--', checkedPath(target, 'The folder to look in')];
     },
