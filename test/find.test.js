@@ -92,6 +92,22 @@ test('--sort=size lists the largest first and --sort=date the newest first', (t)
   assert.throws(() => findCriteria({ sort: 'name' }), /--sort must be one of size, date/);
 });
 
+test('--top lists the first rows after sorting and keeps the full count and total (#479)', (t) => {
+  const dir = tree(t);
+  const all = findFiles(dir, { sort: 'size' }, { now: NOW });
+  assert.strictEqual(all.hidden, 0);
+  const top = findFiles(dir, { sort: 'size', top: '2' }, { now: NOW });
+  assert.deepStrictEqual(names(top), ['sub/deep/d.mkv', 'sub/c.mp4']);
+  assert.deepStrictEqual([top.hidden, top.total, top.checked], [3, all.total, all.checked]);
+  const lines = run(['find', '--sort=size', '--top=2', '--', dir]).split('\n');
+  assert.strictEqual(lines.length, 4);
+  assert.strictEqual(lines[2], '(3 more files not shown; raise --top to see them)');
+  assert.strictEqual(lines[3], run(['find', '--', dir]).split('\n').at(-1), 'the summary is the same as without --top');
+  assert.doesNotMatch(run(['find', '--top=5', '--', dir]), /not shown/);
+  for (const bad of ['0', 'abc', '-1', '']) assert.throws(() => findCriteria({ top: bad }), /--top needs a whole number/, bad);
+  assert.throws(() => run(['ls', '--top=2', dir]), /--top can be used only with find and du\./);
+});
+
 test('conditions that cannot match together are refused', () => {
   assert.throws(() => findCriteria({ larger: '2MB', smaller: '1MB' }), /--larger must be less than --smaller/);
   assert.throws(() => findCriteria({ older: '2d', newer: '1d' }), /--newer must be a longer age than --older/);

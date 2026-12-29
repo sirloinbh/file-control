@@ -38,7 +38,7 @@ You can also run it without installing, with `node bin/fctl.js <command>`.
 | `fctl remove-same-content <target>` | Show the extra copies of identical files to delete and a confirmation value. With `--yes=<confirmation value>`, it writes a record and sends them to the Recycle Bin |
 | `fctl run <recipe.json> <target>` | Run a saved list of commands on a target in order, stopping at the first failure (`--dry-run` previews every step; remove steps only preview) |
 | `fctl du <target> [--depth=N] [--top=N]` | Show each subfolder's total size and file count, largest first, with a total (does not touch any file) |
-| `fctl find <target> [--larger=SIZE] [--smaller=SIZE] [--older=AGE] [--newer=AGE] [--ext=a,b] [--name=GLOB] [--sort=size|date]` | List files that match every condition, with size, date and a total (does not touch any file) |
+| `fctl find <target> [--larger=SIZE] [--smaller=SIZE] [--older=AGE] [--newer=AGE] [--ext=a,b] [--name=GLOB] [--sort=size|date] [--top=N]` | List files that match every condition, with size, date and a total (does not touch any file) |
 | `fctl find-duplicates <target>` | Group videos that have the same name or product number, or the same length (does not touch any file) |
 | `fctl remove-duplicates <target>` | Show the list of duplicate videos to delete and a confirmation value. With `--yes=<confirmation value>`, it writes a record and sends them to the Recycle Bin |
 | `fctl collapse <target>` | Collapse stretches where each folder holds only one folder |
@@ -274,6 +274,8 @@ npm test
 
 ```
 fctl find D:\Videos --larger=1GB --older=180d --ext=mp4,mkv --sort=size
+fctl find D:\Videos --sort=size --top=10
+fctl find D:\Videos --sort=date --top=10
 ```
 
 - **`--larger=SIZE` / `--smaller=SIZE`**: more or less than a size, written as `500` (bytes), `500KB`, `1.5MB`, `1GB` or `1TB`. Units are 1024-based, like the sizes fctl prints. The bounds are exclusive.
@@ -281,8 +283,9 @@ fctl find D:\Videos --larger=1GB --older=180d --ext=mp4,mkv --sort=size
 - **`--ext=a,b`**: only these extensions, with or without the dot, ignoring case.
 - **`--name=GLOB`**: only file names that match the pattern (`*` any run of characters, `?` one character, case ignored), such as `--name=*.part`. It matches the file name, not the folders above it.
 - **`--sort=size|date`**: the largest or the newest first. Without it, files are in path order.
+- **`--top=N`** (default: all): list only the first N files after sorting (#479). For "the largest files" use `--sort=size --top=10`, and for "the newest files" `--sort=date --top=10`. The report says how many more files were not shown, and the last line still counts every match and its total size.
 - The report is one line per file (size, last modified time, path relative to the target) and a last line with the number of matches, the number of files checked, and the total size. Links are not listed and not followed, and a folder that cannot be read is reported as skipped.
-- The target follows the same rules as the other whole-target commands: a protected path or a network path is refused, and only one target is accepted. A bad value (`--larger=big`, `--sort=name`) or conditions that cannot match together (`--larger` not below `--smaller`, `--older` not below `--newer`) are refused before anything is read.
+- The target follows the same rules as the other whole-target commands: a protected path or a network path is refused, and only one target is accepted. A bad value (`--larger=big`, `--sort=name`, `--top=0`) or conditions that cannot match together (`--larger` not below `--smaller`, `--older` not below `--newer`) are refused before anything is read.
 
 ## Show folder sizes
 
