@@ -22,6 +22,10 @@ test.mock.method(childProcess, 'execFileSync', (file, args, options) => {
     });
     return `${lines.join('\r\n')}\r\n`;
   }
+  if (options?.env?.FC_TARGET !== undefined) {
+    fs.rmSync(options.env.FC_TARGET, { recursive: true });
+    return '';
+  }
   return realExecFileSync(file, args, options);
 });
 
@@ -202,11 +206,12 @@ test('files sent to the Recycle Bin in a batch are journaled', () => {
   }
 });
 
-test('rename --force marks the move as a replacement', () => {
+test('rename --force journals that the replaced file was set aside and recycled (#465)', () => {
   const dir = tempDir();
   make(dir, ['a.txt', 'b.txt']);
   const forced = runJournaled(['rename', path.join(dir, 'a.txt'), 'b.txt', '--force']).read.steps;
-  assert.strictEqual(forced[0].replaced, true);
+  assert.deepStrictEqual(forced.map((step) => [step.op, step.replaced]), [['move', undefined], ['move', undefined], ['recycle', undefined]]);
+  assert.strictEqual(forced[2].path, forced[0].to);
 });
 
 test('write and append keep the content out of the journal header', () => {

@@ -56,6 +56,14 @@ test('decideExecution: overwrite or permanent delete turned on without the extra
   assert.strictEqual(decideExecution({ fingerprint: fresh, permanent: 'on' }, fingerprint({ ...base, command: 'x' })).action, 'reject');
 });
 
+test('the Overwrite warning says that rename sends the replaced item to the Recycle Bin (#465)', () => {
+  const text = (...argv) => dangerConfirmations({ force: 'on' }, argv).map(String).join('');
+  assert.match(text('rename', 'a', 'b', '--force'), /replaced items go to the Recycle Bin/);
+  assert.doesNotMatch(text('rename', 'a', 'b', '--force'), /cannot be restored/);
+  assert.match(text('rename', 'a', 'b', '--force', '--permanent'), /cannot be restored/);
+  assert.match(text('cp', 'a', 'b', '--force'), /cannot be restored/);
+});
+
 test('dangerConfirmations: only options that are on get a warning and a required confirmation box (#255)', () => {
   assert.deepStrictEqual(dangerConfirmations({}), []);
   const out = dangerConfirmations({ permanent: 'on' }).map(String).join('');

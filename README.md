@@ -23,7 +23,7 @@ You can also run it without installing, with `node bin/fctl.js <command>`.
 | `fctl write <file> [content]` | Create a file (reads standard input if there is no content) |
 | `fctl append <file> [content]` | Append content to the end of a file |
 | `fctl cat <file>` | Show the contents of a file |
-| `fctl rename <path> <new-name>` | Rename within the same folder. A new name that leads to the item itself (only its case changes) is recognized by volume and file number, not by comparing names |
+| `fctl rename <path> <new-name>` | Rename within the same folder. A new name that leads to the item itself (only its case changes) is recognized by volume and file number and needs no `--force` (#465). With `--force`, an existing file of that name goes to the Recycle Bin, as with `mv`; add `--permanent` to delete it for good |
 | `fctl mv <source...> <target>` | Move (into the folder if the target is an existing folder) |
 | `fctl cp <source...> <target>` | Copy |
 | `fctl rm <path...>` | Send to the Recycle Bin. A link whose target is gone (a dangling link) is an item too: `rm`, `mv` and `rename` handle it, and `write`, `cp` and `mv` never treat it as a free destination. `write` and `append` refuse to write through any link |
@@ -61,7 +61,7 @@ Options
 - `--permanent`: In `rm`, delete permanently without going through the Recycle Bin. In `mv --force`, delete the replaced item permanently instead of sending it to the Recycle Bin.
 - `--dry-run`: Print only what would change, with `[Preview]` added, and do not touch anything for real.
 
-A command refuses `--force` and `--permanent` when it does not use them (`--force`: `write`, `rename`, `mv`, `cp`, `zip`, `unzip`; `--permanent`: `rm`, and `mv` together with `--force`), and a bare `--yes` without `=VALUE` on a remove command is refused before anything runs. An unknown option runs nothing and reports an error. Write a name that starts with `-` as `./-name` or after `--` (`fctl rename a.txt -- "-b.txt"`). Every argument after `--` is treated as a name or content, not an option.
+A command refuses `--force` and `--permanent` when it does not use them (`--force`: `write`, `rename`, `mv`, `cp`, `zip`, `unzip`; `--permanent`: `rm`, and `mv` and `rename` together with `--force`), and a bare `--yes` without `=VALUE` on a remove command is refused before anything runs. An unknown option runs nothing and reports an error. Write a name that starts with `-` as `./-name` or after `--` (`fctl rename a.txt -- "-b.txt"`). Every argument after `--` is treated as a name or content, not an option.
 
 PowerShell splits an unquoted dash name such as `-b.txt` into `-b` and `.txt`, so use `./-name` or wrap the name in quotes. When you call a `fctl` registered by `npm link` from PowerShell, the `--` can disappear (checked with a script built like the `npm link` shim), so if you need `--`, run `node bin/fctl.js` directly.
 

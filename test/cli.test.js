@@ -275,7 +275,7 @@ test('--dry-run은 덮어쓰기와 이미 있는 대상을 알려 준다', () =>
   assert.match(preview(dir, ['mv', p('a.txt'), p('dest'), '--force']), /\(overwrites; the old one goes to the Recycle Bin\)$/);
   assert.match(preview(dir, ['cp', p('a.txt'), p('dest'), '--force']), /\(overwrites\)$/);
   assert.match(preview(dir, ['write', p('a.txt'), 'x', '--force']), /\(overwrites\)$/);
-  assert.match(preview(dir, ['rename', p('a.txt'), 'b.txt', '--force']), /\(overwrites\)$/);
+  assert.match(preview(dir, ['rename', p('a.txt'), 'b.txt', '--force']), /\(overwrites; the old one goes to the Recycle Bin\)$/);
   assert.match(preview(dir, ['zip', p('bundle.zip'), p('a.txt'), '--force']), /\(overwrites\)$/);
   assert.match(preview(dir, ['mkdir', p('dest')]), /\(already exists\)$/);
   assert.doesNotMatch(preview(dir, ['mv', p('b.txt'), p('dest')]), /overwrites/);
@@ -425,7 +425,7 @@ test('a command refuses --force and --permanent when it does not use them (#314)
     [['append', '--force', p('a.txt'), 'x'], /append does not use --force/],
     [['cat', '--permanent', p('a.txt')], /cat does not use --permanent/],
     [['ls', '--force', dir], /ls does not use --force/],
-    [['rename', '--permanent', p('a.txt'), 'c.txt'], /rename does not use --permanent/],
+    [['rename', '--permanent', p('a.txt'), 'c.txt'], /rename --permanent only applies with --force/],
     [['cp', '--permanent', p('a.txt'), p('b.txt')], /cp does not use --permanent/],
     [['zip', '--permanent', p('x.zip'), p('a.txt')], /zip does not use --permanent/],
     [['unzip', '--permanent', p('x.zip')], /unzip does not use --permanent/],

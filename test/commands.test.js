@@ -1717,3 +1717,56 @@ test('no command writes to a name with a colon, in the preview too (#462)', { sk
   fc.writeFile(`\\\\?\\${p('long.txt')}`, 'x');
   assert.strictEqual(fc.readFile(p('long.txt')), 'x');
 });
+
+test('rename changes only the case without --force, really and in the preview (#465)', { skip: !isWindows }, () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'Foto.txt');
+  fc.writeFile(file, 'x');
+  const info = { overwrites: false };
+  assert.doesNotMatch(fc.rename(file, 'foto.txt', { dryRun: true, info }), /overwrites/);
+  assert.strictEqual(info.overwrites, false);
+  fc.rename(file, 'foto.txt');
+  assert.deepStrictEqual(fs.readdirSync(dir), ['foto.txt']);
+  fs.mkdirSync(path.join(dir, 'Sub'));
+  fc.rename(path.join(dir, 'Sub'), 'sub');
+  assert.deepStrictEqual(fs.readdirSync(dir), ['foto.txt', 'sub']);
+  // The same name again is not a change of spelling.
+  assert.throws(() => fc.rename(path.join(dir, 'foto.txt'), 'foto.txt'), /Already exists/);
+  // With --force it is still only a rename: nothing is recycled.
+  recycled.length = 0;
+  fc.rename(path.join(dir, 'foto.txt'), 'FOTO.txt', { force: true });
+  assert.deepStrictEqual(recycled, []);
+});
+
+test('rename refuses the name of another hard link of the same file, however it is spelled (#465)', { skip: !isWindows }, () => {
+  const dir = tempDir();
+  const p = (name) => path.join(dir, name);
+  fc.writeFile(p('a.txt'), 'x');
+  fs.linkSync(p('a.txt'), p('b.txt'));
+  for (const name of ['b.txt', 'B.txt']) assert.throws(() => fc.rename(p('a.txt'), name), /Already exists/);
+  // A hard-linked file can still change its own case.
+  fc.rename(p('a.txt'), 'A.txt');
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['A.txt', 'b.txt']);
+});
+
+test('rename --force sends the replaced file to the Recycle Bin, and --permanent does not (#465)', { skip: !isWindows }, () => {
+  const dir = tempDir();
+  const p = (name) => path.join(dir, name);
+  fc.writeFile(p('a.txt'), 'new');
+  fc.writeFile(p('b.txt'), 'old');
+  recycled.length = 0;
+  const info = { overwrites: false };
+  assert.match(fc.rename(p('a.txt'), 'b.txt', { force: true, dryRun: true, info }), /\(overwrites; the old one goes to the Recycle Bin\)/);
+  assert.strictEqual(info.overwrites, true);
+  assert.strictEqual(fc.readFile(p('b.txt')), 'old');
+  fc.rename(p('a.txt'), 'b.txt', { force: true });
+  assert.strictEqual(recycled.length, 1);
+  assert.strictEqual(fc.readFile(p('b.txt')), 'new');
+  fc.writeFile(p('c.txt'), 'newer');
+  assert.match(fc.rename(p('c.txt'), 'b.txt', { force: true, permanent: true, dryRun: true }), /it is deleted permanently/);
+  fc.rename(p('c.txt'), 'b.txt', { force: true, permanent: true });
+  assert.strictEqual(recycled.length, 1);
+  assert.deepStrictEqual(fs.readdirSync(dir), ['b.txt']);
+  fs.mkdirSync(p('folder'));
+  assert.throws(() => fc.rename(p('b.txt'), 'folder', { force: true }), /Cannot overwrite a folder/);
+});

@@ -15,6 +15,11 @@ const DANGEROUS_OPTIONS = {
   permanent: { label: 'Permanent delete', warning: 'Items are deleted for good without going to the Recycle Bin (for Move: the items it replaces). This cannot be undone.' },
 };
 
+// Whether what Overwrite replaces goes to the Recycle Bin, so it can be brought back (#465).
+const RECYCLES_REPLACED = new Set(['rename']);
+const recyclesReplaced = (argv) => RECYCLES_REPLACED.has(argv[0]) && !isOn(dangerOptionsOf(argv).permanent);
+const RECYCLED_WARNING = 'Existing items are replaced. The replaced items go to the Recycle Bin.';
+
 // Converts values JSON cannot carry (Set, Map, Error, bigint, undefined) and sorts object keys so the text is always the same.
 function canonical(value) {
   if (value instanceof Set) return [...value].map(canonical).sort(compareJson);
@@ -83,10 +88,11 @@ function isOn(value) {
 }
 
 // Warning and confirmation box for each dangerous option that is on (placed inside the run form on the preview page).
-function dangerConfirmations(options) {
+// argv is the command the preview ran, so the warning says what happens to the replaced items of that command.
+function dangerConfirmations(options, argv = []) {
   return Object.entries(DANGEROUS_OPTIONS)
     .filter(([name]) => isOn(options[name]))
-    .map(([name, { label, warning }]) => html`<div class="alert alert-warning" role="alert"><strong>${label}</strong>: ${warning}
+    .map(([name, { label, warning }]) => html`<div class="alert alert-warning" role="alert"><strong>${label}</strong>: ${name === 'force' && recyclesReplaced(argv) ? RECYCLED_WARNING : warning}
 <label><input type="checkbox" name="confirm-${name}" value="yes" required> I understand the ${label.toLowerCase()} and want to run it</label></div>`);
 }
 
@@ -126,4 +132,4 @@ function dangerOptionsOf(argv) {
   return Object.fromEntries(Object.keys(DANGEROUS_OPTIONS).map((name) => [name, options.includes(`--${name}`) ? 'on' : '']));
 }
 
-module.exports = { dangerOptionsOf, DANGEROUS_OPTIONS, canonical, fingerprint, checkRunRequest, decideExecution, dangerConfirmations, orderResults, countResults, resultSection, isOn };
+module.exports = { dangerOptionsOf, recyclesReplaced, DANGEROUS_OPTIONS, canonical, fingerprint, checkRunRequest, decideExecution, dangerConfirmations, orderResults, countResults, resultSection, isOn };

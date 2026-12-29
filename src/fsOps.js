@@ -139,28 +139,58 @@ function sidecarGroup(from, to, { enabled }) {
   return moves;
 }
 
-function rename(target, newName, { force = false, dryRun = false, info, sidecars = false } = {}) {
+// Whether dest is only another spelling of the name of target itself (Foto.txt -> foto.txt, or its 8.3 short name), so nothing would be replaced (#465).
+// The same file number is not enough: two hard links of one file are two names, and renaming one onto the other would remove a name.
+function isOwnName(target, dest) {
+  const name = path.basename(dest);
+  if (name === path.basename(target) || !isSameItem(target, dest)) return false;
+  if (fs.lstatSync(target).nlink === 1) return true;
+  return name.toLowerCase() === path.basename(target).toLowerCase() && !fs.readdirSync(path.dirname(path.resolve(target))).includes(name);
+}
+
+// Before anything moves, the item that --force replaces must be able to go to the Recycle Bin (the preview too), as rm checks (#311).
+// It is sent under a short temporary name, so its own name length and device names do not matter; the volume setting and size do.
+function refuseUnrecyclable(target, nothing) {
+  if (!config.isWindows) throw new FcError('Sending the replaced destination to the Recycle Bin works only on Windows. To delete it permanently instead, use --permanent');
+  const why = previewRefusal(path.resolve(target));
+  if (why !== null) throw new FcError(`${permanentRefusal(path.resolve(target), why, false)} ${nothing} To delete the replaced item permanently instead, use --permanent.`);
+}
+
+const replacedNote = (permanent) => (permanent ? 'it is deleted permanently' : 'the old one goes to the Recycle Bin');
+
+function rename(target, newName, { force = false, dryRun = false, permanent = false, info, sidecars = false } = {}) {
   ensureItemExists(target);
   if (newName.includes('/') || newName.includes('\\')) {
     throw new FcError('The new name cannot contain a path. Use mv to move.');
   }
   const dest = path.join(path.dirname(target), newName);
   rejectStreamPath(dest);
-  ensureFree(dest, force);
+  const own = isOwnName(target, dest);
+  if (!own) ensureFree(dest, force);
   rejectNewDeviceName(dest);
-  // Changing only the case of itself is not an overwrite. "Itself" is decided by volume and file number, not by lowercased names (#302).
-  if (dryRun && exists(dest) && !isSameItem(target, dest) && fs.statSync(dest).isDirectory()) throw new FcError(`Cannot overwrite a folder: ${dest}`);
+  // The very same name (with --force) is the item itself too, and must never be set aside.
+  const replaces = !own && newName !== path.basename(target) && lexists(dest);
+  if (replaces) {
+    if (exists(dest) && fs.statSync(dest).isDirectory()) throw new FcError(`Cannot overwrite a folder: ${dest}`);
+    if (!permanent) refuseUnrecyclable(dest, 'Nothing was renamed.');
+  }
   const group = sidecarGroup(target, dest, { enabled: sidecars });
-  const first = perform(`Rename: ${target} -> ${dest}${overwriteNote(dest, dryRun, info)}`, dryRun, () => journal.rename(target, dest));
+  const note = replaces && dryRun ? ` (overwrites; ${replacedNote(permanent)})` : '';
+  if (note !== '' && info) info.overwrites = true;
+  // A replaced item is set aside and recycled like the one mv --force replaces, not overwritten in place (#465).
+  const first = perform(`Rename: ${target} -> ${dest}${note}`, dryRun, () => (replaces ? moveReplacing(target, dest, { permanent }) : journal.rename(target, dest)));
   if (group.length === 0) return first;
   const lines = [first];
   const done = [];
   for (const move of group) {
     try {
-      lines.push(perform(`Rename: ${shownLike(target, move.from)} -> ${shownLike(target, move.to)}${overwriteNote(move.to, dryRun, info)} (sidecar)`, dryRun, () => journal.rename(move.from, move.to)));
+      lines.push(perform(`Rename: ${shownLike(target, move.from)} -> ${shownLike(target, move.to)} (sidecar)`, dryRun, () => journal.rename(move.from, move.to)));
       done.push(move);
     } catch (err) {
-      if (!dryRun) putBack([...done.map((m) => [m.to, m.from]), [dest, target]], err);
+      if (dryRun) throw err;
+      putBack([...done.map((m) => [m.to, m.from]), [dest, target]], err);
+      // Its name there is the temporary one it was set aside under, so undo of this run is the easy way back.
+      if (replaces && !permanent) throw new FcError(`${err.message} The item that was at ${dest} is in the Recycle Bin.`);
       throw err;
     }
   }
@@ -447,13 +477,7 @@ function move(sources, dest, { force = false, dryRun = false, permanent = false,
     rejectStreamPath(target);
     rejectCurrentDir(target);
     ensureFree(target, force);
-    // Before anything moves, the replaced destination must be able to go to the Recycle Bin (the preview too), as rm checks (#311).
-    if (force && !permanent && lexists(target)) {
-      // The replaced item is sent under a short temporary name, so its own name length and device names do not matter; the volume setting and size do.
-      if (!config.isWindows) throw new FcError('Sending the replaced destination to the Recycle Bin works only on Windows. To delete it permanently instead, use --permanent');
-      const why = previewRefusal(path.resolve(target));
-      if (why !== null) throw new FcError(`${permanentRefusal(path.resolve(target), why, false)} Nothing was moved. To delete the replaced item permanently instead, use --permanent.`);
-    }
+    if (force && !permanent && lexists(target)) refuseUnrecyclable(target, 'Nothing was moved.');
     rejectNewDeviceName(target);
     ensureParentDir(target);
     rejectMoveOverlap(src, target);
@@ -481,7 +505,7 @@ function move(sources, dest, { force = false, dryRun = false, permanent = false,
   rejectBatchOverlap(items);
   const planned = new Set();
   return performEach(items, dryRun, ({ src, target, shown }) => {
-    const where = permanent ? 'it is deleted permanently' : 'the old one goes to the Recycle Bin';
+    const where = replacedNote(permanent);
     const note = dryRun ? targetNote(planned, target, force, ` (replaces the whole existing folder; ${where})`, ` (overwrites; ${where})`, info) : '';
     return perform(`Move: ${shown?.[0] ?? src} -> ${shown?.[1] ?? target}${note}`, dryRun, () => moveReplacing(src, target, { permanent }));
   });
