@@ -14,6 +14,7 @@ const { FcError } = require('../commands');
 const { html } = require('./html');
 const { page } = require('./layout');
 const { pathInput, pickUrl } = require('./pickPage');
+const { unquotePath } = require('./protectedPath');
 const { keptForms } = require('./keptForms');
 const { checkRunRequest, dangerOptionsOf, isOn, DANGEROUS_OPTIONS } = require('./flow');
 const { runButton, startJobResponse } = require('./jobPages');
@@ -64,7 +65,7 @@ function chooseHandler(spec, refuse) {
     const name = context.form.get('choose');
     const values = fieldValues(spec, context.form);
     if (!spec.fields.some((field) => field.kind === 'path' && field.name === name)) return refuse('This form has no such folder field.', context, values);
-    const typed = values[name].trim();
+    const typed = unquotePath(values[name]);
     const kept = keptForms.keep(spec.path, values);
     return { status: 303, headers: { Location: pickUrl({ dir: typed.length <= MAX_PICK_DIR ? typed : undefined, returnTo: spec.path, field: name, kept }) }, body: '' };
   };

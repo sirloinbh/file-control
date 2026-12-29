@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
 const { FcError, formatSize, list } = require('../../commands');
-const { protectedPathReason, trailingDotOrSpacePart, isFullPath, TRAILING_DOT_OR_SPACE } = require('../protectedPath');
+const { protectedPathReason, trailingDotOrSpacePart, isFullPath, unquotePath, TRAILING_DOT_OR_SPACE } = require('../protectedPath');
 const { html } = require('../html');
 const { page, alertBox, summaryCards, table, badge } = require('../layout');
 const { pathInput } = require('../pickPage');
@@ -43,7 +43,7 @@ const COMMANDS = [
 
 // The checks both reading and changing share: a real, absolute, local path.
 function readablePath(value, label) {
-  const text = typeof value === 'string' ? value.trim() : '';
+  const text = unquotePath(value);
   if (text === '') throw new FcError(`Enter ${label}.`);
   if (/[\0\r\n]/.test(text)) throw new FcError(`${label} cannot contain a line break: ${JSON.stringify(text)}`);
   // A name starting with a dash would be read as an option by the command.
@@ -68,7 +68,7 @@ function changeablePath(value, label) {
 
 // One path per line. Blank lines are ignored; at least one is needed.
 function pathLines(value, label) {
-  const lines = (typeof value === 'string' ? value : '').split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '');
+  const lines = (typeof value === 'string' ? value : '').split(/\r?\n/).map(unquotePath).filter((line) => line !== '');
   if (lines.length === 0) throw new FcError(`Enter ${label}, one per line.`);
   if (lines.length > MAX_SOURCES) throw new FcError(`Too many items (${lines.length}). Use at most ${MAX_SOURCES} at a time.`);
   return lines.map((line) => changeablePath(line, label));
