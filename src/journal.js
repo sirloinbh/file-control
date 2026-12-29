@@ -11,6 +11,7 @@
 //   {"type":"end","status":"ok"|"failed","error?","steps","endedAt"}         the last line (missing if the process was killed)
 // ops: move { from, to }, copy { from, to }, create-dir { path }, write { path, append }, create { path, source? } (made by extraction or compression),
 //      recycle { path }, delete { path } (permanent).
+// A move to another drive is two steps: copy { from, to, moved: true } and then delete { path: from }. Undo reverses the two as one move (#455).
 // A move with replaced:true overwrote an existing item (the old content is gone). create/write/copy with existed:true changed something that was already there,
 // so a reverse replay must not delete it. Fields named source may be relative; every other path is absolute.
 //
