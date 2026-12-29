@@ -7,7 +7,7 @@
 // - holdReason, checkOne, recycleInBatches, MAX_RECYCLE_SIZE: the pieces the commands share
 const fs = require('node:fs');
 const path = require('node:path');
-const { FcError, remove, recycleBinState, recycleTarget, recycleFiles, recycleFailureMessage, permanentRefusal, permanentDeleteReason, UNKNOWN_RECYCLE_LIMIT, MAX_RECYCLE_PATH } = require('./commands');
+const { FcError, remove, recycleBinState, recycleTarget, recycleFiles, batchFailure, FILE_BATCH, permanentDeleteReason, UNKNOWN_RECYCLE_LIMIT, MAX_RECYCLE_PATH } = require('./commands');
 const { grant, fileStamp, stampVolumeReason } = require('./target');
 const { writeRemovalLog, updateRemovalLog } = require('./removalLog');
 const journal = require('./journal');
@@ -202,33 +202,6 @@ function sidecarLines(result, relative) {
   return lines;
 }
 
-// It turns the result of recycleFiles into failure reasons. If ok, it is undefined.
-function batchFailure(file, { status, reason }, keep) {
-  switch (status) {
-    case 'ok':
-      return undefined;
-    case 'keepchanged':
-      return `Not deleted because the file to keep changed or disappeared: ${keep}`;
-    case 'moved':
-      return `Not deleted because the path changed after it was judged: ${file}`;
-    case 'notfile':
-    case 'changed':
-      return `Not deleted because the file changed after it was judged: ${file}`;
-    case 'gone':
-      return `Not deleted because the file disappeared after it was judged: ${file}`;
-    case 'permanent':
-      return permanentRefusal(file, reason);
-    case 'error':
-      return recycleFailureMessage(file, reason);
-    default:
-      return `It is unknown whether it was sent to the Recycle Bin: ${file} (${reason}). Check the Recycle Bin and the original location.`;
-  }
-}
-
-// The number of files sent to PowerShell at once. Each batch gives results and progress lines, so if too large, the progress display looks stalled.
-// With 100, it takes about 3 seconds (measured 1.6 seconds for 50).
-const FILE_BATCH = 100;
-
 // The PowerShell error message holds the whole script and garbled letters, so it is not used.
 function recycleFailure(err) {
   if (err instanceof FcError) return err.message;
@@ -284,7 +257,7 @@ function recycleBatch(removals, start, log, prepare, on) {
     return;
   }
   batch.forEach((entry, i) => {
-    const reason = batchFailure(entry.item.path, outcomes[i], entry.send.keep?.path);
+    const reason = batchFailure(entry.item.path, outcomes[i], { keep: entry.send.keep?.path });
     if (reason !== undefined) on.failed(entry.item, reason, entry.step);
     else on.removed(entry.item, entry.step);
   });

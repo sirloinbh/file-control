@@ -670,3 +670,25 @@ test('links in a folder still lead to a file after a move to another drive and a
   assert.ok(!fs.existsSync(path.join(two, 'renamed')));
   check(path.join(one, 'folder'));
 });
+
+test('undo brings back the files of an rm that was killed in the middle of a batch (#475)', () => {
+  const dir = setup();
+  make(dir, ['1.txt', '2.txt', '3.txt']);
+  run('rm', ...['1.txt', '2.txt', '3.txt'].map((name) => path.join(dir, name)));
+  // A killed process leaves the record that was written before the batch, and no step and no end line.
+  const [latest] = listRuns();
+  const lines = fs.readFileSync(latest.file, 'utf8').split('\n').filter((line) => /^\{"type":"(?:run|removal)"/.test(line));
+  assert.strictEqual(lines.length, 2);
+  fs.writeFileSync(latest.file, `${lines.join('\n')}\n`);
+  assert.throws(() => run('undo'), /was interrupted while it sent files to the Recycle Bin, and 3 of them/);
+  assert.strictEqual(run('undo', `--run=${latest.id}`).failure, undefined);
+  assert.deepStrictEqual(tree(dir), ['f 1.txt', 'f 2.txt', 'f 3.txt']);
+});
+
+test('undo of a finished rm of several files brings each one back once (#475)', () => {
+  const dir = setup();
+  make(dir, ['1.txt', '2.txt', 'sub/3.txt']);
+  run('rm', path.join(dir, '1.txt'), path.join(dir, '2.txt'), path.join(dir, 'sub', '3.txt'));
+  assert.match(run('undo').report, /3 reversed, 0 not touched/);
+  for (const name of ['1.txt', '2.txt', 'sub/3.txt']) assert.ok(fs.existsSync(path.join(dir, name)), name);
+});

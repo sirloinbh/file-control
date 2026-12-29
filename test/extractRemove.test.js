@@ -8,6 +8,8 @@ const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { crc32 } = require('../src/crc32');
+const { volumeStateAnswer } = require('./volumeState');
+const { fakeRecycleFiles } = require('./fakeRecycleFiles');
 
 // The temporary folder is under the AppData of the real user folder and is refused as a protected path, so the user folder is swapped with a fake path.
 test.mock.method(os, 'homedir', () => path.join(path.parse(os.tmpdir()).root, 'fc-no-such-home'));
@@ -19,22 +21,38 @@ let onRecycle = () => {};
 // File system check (#184). By default it answers NTFS, and each test swaps it to imitate exFAT and so on.
 let format = () => 'NTFS\r\n';
 let formatProbes = 0;
+// The Recycle Bin state check, and a batch that cannot start.
+let volume = () => 'True|Fixed\r\n';
+let stateProbes = 0;
+let batches = 0;
+let onBatch = () => {};
 test.mock.method(childProcess, 'execFileSync', (file, args, options) => {
   if (options?.env?.FC_FORMAT_VOLUME !== undefined) {
     formatProbes += 1;
     return format();
   }
-  if (options?.env?.FC_TARGET === undefined) return realExecFileSync(file, args, options);
-  recycled.push(options.env.FC_TARGET);
-  onRecycle(options.env.FC_TARGET);
-  fs.rmSync(options.env.FC_TARGET);
-  return Buffer.alloc(0);
+  const state = volumeStateAnswer(options?.env, () => {
+    stateProbes += 1;
+    return volume();
+  });
+  if (state !== undefined) return state;
+  if (options?.env?.FC_RECYCLE_FILES === undefined) return realExecFileSync(file, args, options);
+  batches += 1;
+  onBatch();
+  return fakeRecycleFiles(options, (target) => {
+    recycled.push(target);
+    onRecycle(target);
+  });
 });
 test.beforeEach(() => {
   recycled.length = 0;
   onRecycle = () => {};
   format = () => 'NTFS\r\n';
   formatProbes = 0;
+  volume = () => 'True|Fixed\r\n';
+  stateProbes = 0;
+  batches = 0;
+  onBatch = () => {};
 });
 
 const { FcError } = require('../src/commands');
@@ -711,7 +729,7 @@ test('휴지통으로 보내지 못하면 풀린 결과와 원본을 두고 실�
     if (path.basename(target) === 'a.zip') throw Object.assign(new Error('recycle'), { status: 1 });
   };
   const result = extractArchives(dir, { removeArchives: true });
-  assert.match(result.failed[0].reason, /Extracted, but could not check the original or send it to the Recycle Bin/);
+  assert.match(result.failed[0].reason, /^Extracted, but could not delete the original\. Could not send to the Recycle Bin: .*a\.zip/);
   assert.strictEqual(result.extracted.length, 2);
   assert.strictEqual(result.removed.length, 1);
   assert.deepStrictEqual(tree(dir), ['a.zip', 'a/x.txt', 'b/y.txt']);
@@ -721,9 +739,8 @@ test('휴지통으로 보내지 못하면 풀린 결과와 원본을 두고 실�
 test('원본이 사용 중이라 휴지통으로 보내지 못하면 풀었다는 맥락과 Windows 사유를 함께 보고한다 (#185)', () => {
   const dir = tempDir();
   makeZip(dir, 'a.zip', { 'x.txt': 'x' });
-  const reason = Buffer.from('The process cannot access the file because it is being used by another process.', 'utf16le').toString('base64');
   onRecycle = () => {
-    throw Object.assign(new Error('recycle'), { status: 77, stdout: `${reason}\r\n` });
+    throw new Error('The process cannot access the file because it is being used by another process.');
   };
   const result = extractArchives(dir, { removeArchives: true });
   assert.strictEqual(result.failed.length, 1);
@@ -766,7 +783,7 @@ test('미리보기에서 원본을 확인하지 못하면 풀었다고 하지 �
 test('대화형 세션이 아니라는 거부를 그대로 보고하고 영구 삭제하지 않는다', () => {
   const dir = tempDir();
   const file = makeZip(dir, 'a.zip', { 'x.txt': 'x' });
-  onRecycle = () => {
+  onBatch = () => {
     throw Object.assign(new Error('non-interactive'), { status: 75 });
   };
   const result = extractArchives(dir, { removeArchives: true });
@@ -1031,4 +1048,32 @@ test('1MB를 넘는 항목 뒤의 숨은 데이터도 잡고, 정상이면 지�
   const result = extractArchives(dir, { removeArchives: true });
   assert.deepStrictEqual(recycled, [good]);
   assert.match(result.kept.find((item) => path.basename(item.archive) === 'hidden.zip').reason, /data between zip entries that is not in the directory/);
+});
+
+test('the originals go to the Recycle Bin in one batch, with one check of the volume (#475)', () => {
+  const dir = tempDir();
+  for (const name of ['a', 'b', 'c']) makeZip(dir, `${name}.zip`, { 'x.txt': name });
+  // b.zip changes while the batch runs, so only it stays.
+  onRecycle = (target) => {
+    if (path.basename(target) === 'a.zip') fs.writeFileSync(path.join(dir, 'b.zip'), 'new content');
+  };
+  const lines = [];
+  const result = extractArchives(dir, { removeArchives: true, onProgress: (line) => lines.push(line) });
+  assert.deepStrictEqual([stateProbes, batches], [1, 1]);
+  assert.deepStrictEqual(result.removed.map((p) => path.basename(p)), ['a.zip', 'c.zip']);
+  assert.match(result.failed[0].reason, /^Extracted, but could not delete the original\. Not deleted because the file changed/);
+  assert.ok(lines.includes('Move to the Recycle Bin: a.zip'));
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'b.zip'), 'utf8'), 'new content');
+});
+
+test('on a volume without a Recycle Bin the originals stay, and no batch starts (#475)', () => {
+  const dir = tempDir();
+  makeZip(dir, 'a.zip', { 'x.txt': 'x' });
+  volume = () => 'True|Removable\r\n';
+  const preview = extractArchives(dir, { removeArchives: true, dryRun: true });
+  assert.match(preview.failed[0].reason, /^Even if extracted, the original cannot be deleted\. Not sent to the Recycle Bin: /);
+  const result = extractArchives(dir, { removeArchives: true });
+  assert.match(result.failed[0].reason, /^Extracted, but could not delete the original\. Not sent to the Recycle Bin: .*Removable/);
+  assert.deepStrictEqual(recycled, []);
+  assert.ok(fs.existsSync(path.join(dir, 'a.zip')));
 });

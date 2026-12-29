@@ -8,8 +8,9 @@ const childProcess = require('node:child_process');
 const { BARE_DEVICE_NAME } = require('./windowsNames');
 const journal = require('./journal');
 const { hold } = require('./recycleGate');
+const { fileStamp } = require('./stamp');
 const { withSidecarPaths } = require('./sidecar');
-const { config, FcError, claim, ensureItemExists, entryKey, isSameOrUnder, pathKey, perform, performEach, realKey, rejectBareDeviceArgs } = require('./base');
+const { config, FcError, claim, ensureItemExists, entryKey, isSameOrUnder, pathKey, perform, performEach, realKey, rejectBareDeviceArgs, withHandled } = require('./base');
 
 // Among the items directly inside the folders given under the target, it returns, as a Map of { relative path from the target -> attribute bits }, those that have the hidden (2) or system (4) attribute (#65).
 // Node cannot read file attributes, so it calls PowerShell once. Which folders to look at is the folder list that walk decided (relative paths, '' for the target itself).
@@ -563,6 +564,33 @@ function recycleFilesNow(items, { script = RECYCLE_FILES_SCRIPT } = {}) {
   return items.map((item) => ({ path: item.path, ...(done.get(item.path) ?? { status: 'unknown', reason: failure ?? 'PowerShell did not report a result' }) }));
 }
 
+// The number of files sent to PowerShell at once. Each batch gives results and progress lines, so if too large, the progress display looks stalled.
+// With 100, it takes about 3 seconds (measured 1.6 seconds for 50).
+const FILE_BATCH = 100;
+
+// It turns the result of recycleFiles into failure reasons. If ok, it is undefined. keep is the file to keep, and hint is that of permanentRefusal.
+function batchFailure(file, { status, reason }, { keep, hint = false } = {}) {
+  switch (status) {
+    case 'ok':
+      return undefined;
+    case 'keepchanged':
+      return `Not deleted because the file to keep changed or disappeared: ${keep}`;
+    case 'moved':
+      return `Not deleted because the path changed after it was judged: ${file}`;
+    case 'notfile':
+    case 'changed':
+      return `Not deleted because the file changed after it was judged: ${file}`;
+    case 'gone':
+      return `Not deleted because the file disappeared after it was judged: ${file}`;
+    case 'permanent':
+      return permanentRefusal(file, reason, hint);
+    case 'error':
+      return recycleFailureMessage(file, reason);
+    default:
+      return `It is unknown whether it was sent to the Recycle Bin: ${file} (${reason}). Check the Recycle Bin and the original location.`;
+  }
+}
+
 function bareDeviceInside(dir) {
   return entryInside(dir, (part) => BARE_DEVICE_NAME.test(part));
 }
@@ -766,7 +794,7 @@ function deletePermanently(target) {
 // it deletes nothing and refuses (#81). On a real delete, the Recycle Bin move script looks once more right before deleting.
 // Callers that already made the same judgment (remove-broken and so on) call it with false so that PowerShell is not started once more.
 // permanentHint is whether to attach the --permanent hint to the refusal reason (only the rm command turns it on).
-function remove(targets, { permanent = false, dryRun = false, checkVolume = true, permanentHint = false, sidecars = false } = {}) {
+function remove(targets, { permanent = false, dryRun = false, checkVolume = true, permanentHint = false, sidecars = false, onProgress } = {}) {
   if (!permanent && !config.isWindows) {
     throw new FcError('Deleting to the Recycle Bin works only on Windows. To delete permanently, use --permanent');
   }
@@ -804,6 +832,7 @@ function remove(targets, { permanent = false, dryRun = false, checkVolume = true
     if (dryRun) claim(planned, target);
     return { target, recycleAs };
   });
+  if (!permanent && !dryRun && checked.length > 1) return recycleEach(checked, { permanentHint, onProgress });
   return performEach(checked, dryRun, ({ target, recycleAs }) => {
     // If an earlier target contained this target and it was already deleted (rm a a/b), it reports that it does not exist, as before.
     if (!dryRun) ensureItemExists(target);
@@ -811,7 +840,89 @@ function remove(targets, { permanent = false, dryRun = false, checkVolume = true
       return perform(`Delete permanently: ${target}`, dryRun, () => deletePermanently(target));
     }
     return perform(`Move to the Recycle Bin: ${target}`, dryRun, () => moveToRecycleBin(recycleAs, { permanentHint }));
-  });
+  }, onProgress);
+}
+
+// The path of a plain file for the batch, or null for anything that goes on its own: a folder, a link, and a path that leads through a link (the batch script accepts only the real path).
+function batchPath(recycleAs) {
+  try {
+    if (!fs.lstatSync(recycleAs).isFile()) return null;
+    const real = fs.realpathSync.native(recycleAs);
+    return real.toLowerCase() === recycleAs.toLowerCase() ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+// The targets in their order, split into groups: plain files that follow each other share a batch, and anything else is a group of one.
+// The same file named twice is not in one batch, so the second one is reported as gone, as before.
+function removalGroups(checked) {
+  const groups = [];
+  const seen = new Set();
+  let open = null;
+  for (const item of checked) {
+    const file = batchPath(item.recycleAs);
+    if (file === null || seen.has(file)) {
+      groups.push([item]);
+      open = null;
+      continue;
+    }
+    seen.add(file);
+    if (open === null || open.length === FILE_BATCH) groups.push((open = []));
+    open.push({ ...item, file });
+  }
+  return groups;
+}
+
+// Sends several checked targets to the Recycle Bin, plain files in batches (#475), and returns their lines. The first group with a failure ends the command.
+// Inside a batch a file that cannot be sent does not stop the ones after it, so the error names every file that failed.
+function recycleEach(checked, { permanentHint, onProgress }) {
+  const groups = removalGroups(checked);
+  const files = groups.filter((group) => group.length > 1).flat().map((item) => item.file);
+  const settle = journal.recordPending('rm', files);
+  const indexOf = new Map(files.map((file, index) => [file, index]));
+  const done = [];
+  const removed = (target) => {
+    done.push(`Move to the Recycle Bin: ${target}`);
+    onProgress?.(done.at(-1));
+  };
+  for (const group of groups) {
+    const failures = [];
+    try {
+      if (group.length === 1) {
+        // If an earlier target contained this target and it was already deleted (rm a a/b), it reports that it does not exist, as before.
+        ensureItemExists(group[0].target);
+        moveToRecycleBin(group[0].recycleAs, { permanentHint });
+        removed(group[0].target);
+        continue;
+      }
+      const sending = [];
+      for (const item of group) {
+        try {
+          ensureItemExists(item.target);
+          sending.push({ ...item, stamp: fileStamp(fs.lstatSync(item.file, { bigint: true })) });
+        } catch (err) {
+          failures.push(err.message);
+        }
+      }
+      // The outcome is written in the same hold, so a stop from the UI ends the job with the record complete (#464).
+      hold(() => {
+        const outcomes = recycleFiles(sending.map(({ file, stamp }) => ({ path: file, stamp })));
+        const updates = sending.map((item, i) => {
+          const reason = batchFailure(item.file, outcomes[i], { hint: permanentHint });
+          if (reason === undefined) removed(item.target);
+          else failures.push(reason);
+          return { index: indexOf.get(item.file), ...(reason === undefined ? { outcome: 'removed' } : { outcome: 'failed', error: reason }) };
+        });
+        // A file whose result is not known stays pending, so undo still looks for it.
+        settle(updates.filter((_, i) => outcomes[i].status !== 'unknown'));
+      });
+    } catch (err) {
+      throw withHandled(err, done);
+    }
+    if (failures.length > 0) throw withHandled(new FcError(failures.join('\n')), done);
+  }
+  return done;
 }
 
 module.exports = {
@@ -822,7 +933,9 @@ module.exports = {
   RECYCLE_STATE_SCRIPT,
   RECYCLE_STATES_SCRIPT,
   RESTORE_SCRIPT,
+  FILE_BATCH,
   UNKNOWN_RECYCLE_LIMIT,
+  batchFailure,
   bareDeviceInside,
   busyInside,
   decodeReason,

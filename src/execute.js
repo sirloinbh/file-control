@@ -311,7 +311,7 @@ function executeCommand(argv, { progress, readStdin = defaultReadStdin, base }) 
     }
     case 'rm': {
       need(args, 1, 'rm <path...>');
-      const lines = fc.remove(args, { permanent: flags.has('permanent'), dryRun, permanentHint: true, sidecars });
+      const lines = fc.remove(args, { permanent: flags.has('permanent'), dryRun, permanentHint: true, sidecars, onProgress: progress });
       return done(lines, lines.join('\n'));
     }
     case 'unzip':
