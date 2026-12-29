@@ -11,6 +11,7 @@ const { FcError, remove, recycleBinState, recycleTarget, recycleFiles, recycleFa
 const { grant, fileStamp, stampVolumeReason } = require('./target');
 const { writeRemovalLog, updateRemovalLog } = require('./removalLog');
 const journal = require('./journal');
+const { hold } = require('./recycleGate');
 const { markerFinder, markerReason } = require('./downloadMarker');
 const { findSidecars } = require('./sidecar');
 
@@ -253,36 +254,41 @@ function checkOne(access, item) {
 // { path, stamp, keep? } to pass to recycleFiles, and throws if there is a problem. PowerShell also checks again for each file right before deleting (recycleFiles).
 // It reports the result for each file with on.removed(item, step) or on.failed(item, reason, step). step is in the form "3/120".
 function recycleInBatches(removals, log, prepare, on) {
-  const total = removals.length;
-  for (let start = 0; start < total; start += FILE_BATCH) {
-    const batch = [];
-    removals.slice(start, start + FILE_BATCH).forEach((item, offset) => {
-      const index = start + offset;
-      const step = `${index + 1}/${total}`;
-      try {
-        const logged = log.items[index].path;
-        if (logged !== item.path) throw new FcError(`Not deleted because the path changed after it was judged: ${item.path} -> ${logged}`);
-        batch.push({ item, step, send: prepare(item) });
-      } catch (err) {
-        on.failed(item, recycleFailure(err), step);
-      }
-    });
-    let outcomes;
-    try {
-      outcomes = recycleFiles(batch.map((entry) => entry.send));
-    } catch (err) {
-      // If it could not start the batch (non-interactive and so on), nothing of this batch's files was deleted.
-      for (const entry of batch) on.failed(entry.item, recycleFailure(err), entry.step);
-      on.batchEnd?.();
-      continue;
-    }
-    batch.forEach((entry, i) => {
-      const reason = batchFailure(entry.item.path, outcomes[i], entry.send.keep?.path);
-      if (reason !== undefined) on.failed(entry.item, reason, entry.step);
-      else on.removed(entry.item, entry.step);
-    });
-    on.batchEnd?.();
+  for (let start = 0; start < removals.length; start += FILE_BATCH) {
+    // The outcome of a batch is written inside the same hold, so a stop from the UI ends the job between batches with the record complete (#464).
+    hold(() => recycleBatch(removals, start, log, prepare, on));
   }
+}
+
+function recycleBatch(removals, start, log, prepare, on) {
+  const total = removals.length;
+  const batch = [];
+  removals.slice(start, start + FILE_BATCH).forEach((item, offset) => {
+    const index = start + offset;
+    const step = `${index + 1}/${total}`;
+    try {
+      const logged = log.items[index].path;
+      if (logged !== item.path) throw new FcError(`Not deleted because the path changed after it was judged: ${item.path} -> ${logged}`);
+      batch.push({ item, step, send: prepare(item) });
+    } catch (err) {
+      on.failed(item, recycleFailure(err), step);
+    }
+  });
+  let outcomes;
+  try {
+    outcomes = recycleFiles(batch.map((entry) => entry.send));
+  } catch (err) {
+    // If it could not start the batch (non-interactive and so on), nothing of this batch's files was deleted.
+    for (const entry of batch) on.failed(entry.item, recycleFailure(err), entry.step);
+    on.batchEnd?.();
+    return;
+  }
+  batch.forEach((entry, i) => {
+    const reason = batchFailure(entry.item.path, outcomes[i], entry.send.keep?.path);
+    if (reason !== undefined) on.failed(entry.item, reason, entry.step);
+    else on.removed(entry.item, entry.step);
+  });
+  on.batchEnd?.();
 }
 
 // The confirm -> log -> send driver. It fills result.confirmed, result.log, result.removed, and result.failed, and returns result.
@@ -325,7 +331,7 @@ function confirmedRemoval(plan, result, label, logItems, hooks) {
   const failedEntry = hooks.failedEntry ?? ((item, reason) => ({ path: item.path, reason }));
   const indexOf = new Map(plan.removals.map((item, index) => [item, index]));
   // The outcome of each item goes into the record after every batch, so the record says what happened and not only what was planned (#309).
-  let updates = new Map();
+  const updates = new Map();
   const flush = () => {
     if (updates.size === 0) return;
     try {
@@ -333,7 +339,7 @@ function confirmedRemoval(plan, result, label, logItems, hooks) {
     } catch (err) {
       result.logWarning ??= err.message;
     }
-    updates = new Map();
+    updates.clear();
   };
   try {
     recycleInBatches(plan.removals, log, (item) => prepare(access, item), {
@@ -354,7 +360,7 @@ function confirmedRemoval(plan, result, label, logItems, hooks) {
     flush();
   }
   try {
-    removeSidecars(plan, result, log, access, hooks, updates);
+    removeSidecars(plan, result, log, access, hooks, updates, flush);
   } finally {
     flush();
   }
@@ -362,7 +368,7 @@ function confirmedRemoval(plan, result, label, logItems, hooks) {
 }
 
 // The sidecars go after the videos, and only those whose video really went to the Recycle Bin. The record has them after the videos, so an index here is the number of videos plus the place in plan.sidecars.
-function removeSidecars(plan, result, log, access, hooks, updates) {
+function removeSidecars(plan, result, log, access, hooks, updates, flush) {
   const sidecars = plan.sidecars ?? [];
   if (sidecars.length === 0) return;
   const offset = plan.removals.length;
@@ -390,6 +396,8 @@ function removeSidecars(plan, result, log, access, hooks, updates) {
       updates.set(offset + sidecars.indexOf(item), { outcome: 'failed', error: reason });
       hooks.onFailed?.(item, reason, step);
     },
+    // Inside the hold of the batch, because a stop from the UI ends the process right after it (#464).
+    batchEnd: flush,
   });
 }
 

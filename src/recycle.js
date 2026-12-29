@@ -7,6 +7,7 @@ const path = require('node:path');
 const childProcess = require('node:child_process');
 const { BARE_DEVICE_NAME } = require('./windowsNames');
 const journal = require('./journal');
+const { hold } = require('./recycleGate');
 const { withSidecarPaths } = require('./sidecar');
 const { config, FcError, claim, ensureItemExists, entryKey, isSameOrUnder, pathKey, perform, realKey, rejectBareDeviceArgs } = require('./base');
 
@@ -121,7 +122,13 @@ function recycleTarget(target) {
   return full;
 }
 
-function moveToRecycleBin(target, { permanentHint = false } = {}) {
+// Each function that moves something to or from the Recycle Bin runs inside hold(), so the UI never ends the job process in the middle of it (#464).
+const moveToRecycleBin = (target, options) => hold(() => moveToRecycleBinNow(target, options));
+const restoreFromRecycleBin = (target, options) => hold(() => restoreNow(target, options));
+const recycleEmptyFolders = (folders, options) => (folders.length === 0 ? [] : hold(() => recycleEmptyFoldersNow(folders, options)));
+const recycleFiles = (items, options) => (items.length === 0 ? [] : hold(() => recycleFilesNow(items, options)));
+
+function moveToRecycleBinNow(target, { permanentHint = false } = {}) {
   const full = recycleTarget(target);
   // In a non-interactive run (a service, a scheduled task), this API deletes permanently without going through the Recycle Bin, so it refuses.
   // On failure, it sends the reason text Windows gave as UTF-16 base64 and ends with 77. stderr comes out in the code page and Korean is garbled (#97).
@@ -227,7 +234,7 @@ $best.InvokeVerb('undelete')
 if (Test-Path -LiteralPath $t) { 'ok' } else { 'failed' }`;
 
 // Restores one item from the Recycle Bin to its original path. It returns { status: 'ok' | 'notfound' | 'failed' }.
-function restoreFromRecycleBin(target, { script = RESTORE_SCRIPT } = {}) {
+function restoreNow(target, { script = RESTORE_SCRIPT } = {}) {
   const full = path.resolve(target);
   if (!config.isWindows) throw new FcError('Restoring from the Recycle Bin works only on Windows.');
   let output;
@@ -295,8 +302,7 @@ foreach ($line in $input) {
   [Console]::Out.Flush()
 }`;
 
-function recycleEmptyFolders(folders, { allowedNames = [], timeoutMs = 30 * 1000 + folders.length * 1000, script = RECYCLE_FOLDERS_SCRIPT } = {}) {
-  if (folders.length === 0) return [];
+function recycleEmptyFoldersNow(folders, { allowedNames = [], timeoutMs = 30 * 1000 + folders.length * 1000, script = RECYCLE_FOLDERS_SCRIPT } = {}) {
   const input = folders.map((folder) => Buffer.from(folder, 'utf16le').toString('base64')).join('\n') + '\n';
   let output;
   let timedOut = false;
@@ -489,8 +495,7 @@ foreach ($line in $input) {
   [Console]::Out.Flush()
 }`;
 
-function recycleFiles(items, { script = RECYCLE_FILES_SCRIPT } = {}) {
-  if (items.length === 0) return [];
+function recycleFilesNow(items, { script = RECYCLE_FILES_SCRIPT } = {}) {
   const b64 = (p) => Buffer.from(p, 'utf16le').toString('base64');
   const input = items.map((item) => `${b64(item.path)} ${item.stamp}${item.keep ? ` ${b64(item.keep.path)} ${item.keep.stamp}` : ''}`).join('\n') + '\n';
   let output;

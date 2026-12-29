@@ -60,6 +60,7 @@ function list(dir = '.') {
 }
 
 function makeDir(dir, { dryRun = false } = {}) {
+  rejectStreamPath(dir);
   if (lexists(dir) && !exists(dir)) throw new FcError(`Already exists: ${dir} (a link whose target is missing)`);
   rejectNewDeviceName(dir);
   if (dryRun) ensureCanMakeDir(dir);
@@ -85,6 +86,7 @@ function missingFolders(dir) {
 }
 
 function writeFile(file, content, { append = false, force = false, dryRun = false, info } = {}) {
+  rejectStreamPath(file);
   if (!append) ensureFree(file, force);
   // Writing through a link would land wherever it points, even outside the intended folder, so no link is written through (#312).
   if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) throw new FcError(`Cannot write through a link: ${file}. Remove the link first.`);
@@ -143,6 +145,7 @@ function rename(target, newName, { force = false, dryRun = false, info, sidecars
     throw new FcError('The new name cannot contain a path. Use mv to move.');
   }
   const dest = path.join(path.dirname(target), newName);
+  rejectStreamPath(dest);
   ensureFree(dest, force);
   rejectNewDeviceName(dest);
   // Changing only the case of itself is not an overwrite. "Itself" is decided by volume and file number, not by lowercased names (#302).
@@ -388,10 +391,11 @@ function rejectCopyIntoSelf(src, target) {
 }
 
 // A Windows alternate data stream (a.txt:st) is part of the file, so when the target file is cleared, the source moves along with it.
+// Content written to "Report: final.pdf" goes into a hidden stream of an empty file named Report, and is lost in a zip, on FAT or in cloud storage (#462).
 function rejectStreamPath(p) {
   if (!config.isWindows) return;
   const full = path.resolve(p);
-  if (full.slice(path.parse(full).root.length).includes(':')) throw new FcError(`Alternate data streams are not supported: ${p}`);
+  if (full.slice(path.parse(full).root.length).includes(':')) throw new FcError(`Alternate data streams are not supported: ${p} (a file or folder name cannot contain a colon)`);
 }
 
 // The current folder or a folder above it cannot be moved or cleared, so it fails or is only partly handled.
@@ -515,6 +519,7 @@ function copy(sources, dest, { force = false, dryRun = false, info } = {}) {
   const items = sources.map((src) => {
     ensureExists(src);
     const target = resolveDest(path.resolve(src), dest);
+    rejectStreamPath(target);
     // When copying never ends because of a link inside a source (#142), nothing is copied, even in the preview and even if only one of several sources is like that.
     rejectLoopingLinks(src, target);
     ensureFree(target, force);

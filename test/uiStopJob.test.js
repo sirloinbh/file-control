@@ -206,3 +206,96 @@ test('SIGINT in runUi stops the running job before it reports the server stopped
   process.removeListener('SIGINT', handler);
   server.close();
 });
+
+// ---- a stop during a Recycle Bin move (#464) ----
+
+async function appears(file, timeoutMs = 20000) {
+  const until = Date.now() + timeoutMs;
+  while (!fs.existsSync(file)) {
+    if (Date.now() > until) throw new Error(`did not appear: ${file}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+test('a stop during a Recycle Bin move waits for the move, says so, and ends before the next batch (#464)', async (t) => {
+  const dir = tempDir();
+  const jobs = createJobs({ workerPath: FAKE_WORKER, stopWaitMs: 50 });
+  const { get, post } = await serve(t, jobs);
+  const job = jobs.start(['recycle', dir]);
+  await appears(path.join(dir, 'started-1'));
+
+  const res = await post('/job/stop', { id: job.id });
+  assert.strictEqual(res.status, 303);
+  // Longer than stopWaitMs: the job is neither killed nor given up.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.strictEqual(job.status, 'running');
+  assert.strictEqual(jobs.running(), job);
+  const waiting = await (await get(`/job?id=${job.id}`)).text();
+  assert.match(waiting, /finishing the current Recycle Bin move/);
+  assert.doesNotMatch(waiting, /<button type="submit">Stop job/);
+  // A second plain stop does not end it either.
+  await post('/job/stop', { id: job.id });
+  assert.strictEqual(job.status, 'running');
+
+  fs.writeFileSync(path.join(dir, 'go-1'), '');
+  await settled(jobs, job);
+  assert.strictEqual(job.status, 'stopped');
+  assert.ok(fs.existsSync(path.join(dir, 'ended-1')), 'the running move ended by itself');
+  assert.ok(!fs.existsSync(path.join(dir, 'started-2')), 'the next batch did not start');
+});
+
+test('ending a job in the middle of a Recycle Bin move needs the separate confirmation (#464)', async (t) => {
+  const dir = tempDir();
+  const jobs = createJobs({ workerPath: FAKE_WORKER, stopWaitMs: TEST_STOP_WAIT_MS });
+  const { get, post } = await serve(t, jobs);
+  const job = jobs.start(['recycle', dir]);
+  await appears(path.join(dir, 'started-1'));
+  // Before a normal stop there is no such page, and the force value of a first request counts for nothing.
+  assert.strictEqual((await get(`/job/stop?id=${job.id}`)).status, 303);
+  await post('/job/stop', { id: job.id, force: 'on' });
+  assert.strictEqual(job.status, 'running');
+  const confirm = await (await get(`/job/stop?id=${job.id}`)).text();
+  assert.match(confirm, /Files can be lost/);
+  assert.match(confirm, /type="checkbox" name="force" value="on" required/);
+  await post('/job/stop', { id: job.id, force: 'on' });
+  assert.strictEqual(job.status, 'stopped');
+  assert.ok(!fs.existsSync(path.join(dir, 'ended-1')));
+});
+
+test('Ctrl+C waits for the Recycle Bin move, and a second one does not end the server (#464)', async () => {
+  const { runUi } = require('../src/ui/server');
+  const dir = tempDir();
+  const jobs = createJobs({ workerPath: FAKE_WORKER, stopWaitMs: 50 });
+  const routes = new Map([...jobRoutes(jobs)]);
+  routes.jobs = jobs;
+  const lines = [];
+  const before = process.listeners('SIGINT');
+  await runUi(['--no-open', '--port=0'], { out: (line) => lines.push(line), routes });
+  const job = jobs.start(['recycle', dir]);
+  await appears(path.join(dir, 'started-1'));
+  const handler = process.listeners('SIGINT').find((fn) => !before.includes(fn));
+  handler();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.strictEqual(job.status, 'running');
+  assert.ok(lines.some((line) => /Finishing the current Recycle Bin move/.test(line)));
+  assert.ok(process.listeners('SIGINT').includes(handler));
+  handler();
+  assert.ok(lines.includes('Still stopping the running job.'));
+  assert.ok(!lines.includes('UI server stopped.'));
+  fs.writeFileSync(path.join(dir, 'go-1'), '');
+  await settled(jobs, job);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(job.status, 'stopped');
+  assert.ok(fs.existsSync(path.join(dir, 'ended-1')) && !fs.existsSync(path.join(dir, 'started-2')));
+  assert.ok(lines.includes('UI server stopped.'));
+  assert.ok(!process.listeners('SIGINT').includes(handler));
+});
+
+test('the hint next to Stop job warns about lost files only for a job that recycles (#464)', () => {
+  const hint = (argv, mode) => statusPage({ elapsed: () => 0, idle: () => 0 }, { id: 'a', argv, mode, lines: [], droppedLines: 0 }).toString();
+  for (const argv of [['rm', 'x'], ['remove-broken', 'x', '--yes=1'], ['flatten', 'x'], ['mv', 'a', 'b', '--force'], ['extract-all', 'x', '--remove-archives']]) {
+    assert.match(hint(argv, 'run'), /can lose files/, argv.join(' '));
+  }
+  for (const argv of [['mv', 'a', 'b'], ['rm', 'x', '--permanent'], ['extract-all', 'x']]) assert.doesNotMatch(hint(argv, 'run'), /can lose files/, argv.join(' '));
+  assert.doesNotMatch(hint(['rm', 'x'], 'preview'), /can lose files/);
+});

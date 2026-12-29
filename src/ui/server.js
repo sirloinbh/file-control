@@ -261,12 +261,24 @@ async function runUi(argv, { out = (line) => console.log(line), routes } = {}) {
   out('Open this address in your browser. It works only once, for the first browser that uses it. After a restart, use the newly printed address.');
   out('Press Ctrl+C to stop.');
   if (options.open) openBrowser(launchUrl);
-  process.once('SIGINT', () => {
+  let stopping = false;
+  const waiting = () => out('Finishing the current Recycle Bin move before stopping. Do not close this window: files can be lost.');
+  // The handler stays until the job has ended, so a second Ctrl+C does not end this process, which would end the Recycle Bin move with it (#464).
+  const onSigint = () => {
+    if (stopping) {
+      out('Still stopping the running job.');
+      return;
+    }
+    stopping = true;
     server.close();
     server.closeAllConnections();
     // A move or delete must not keep running unattended after Ctrl+C: stop it, wait, then say so (#330).
-    Promise.resolve(usedRoutes.jobs?.stopAll()).catch(() => {}).finally(() => out('UI server stopped.'));
-  });
+    Promise.resolve(usedRoutes.jobs?.stopAll({ onWait: waiting })).catch(() => {}).finally(() => {
+      process.removeListener('SIGINT', onSigint);
+      out('UI server stopped.');
+    });
+  };
+  process.on('SIGINT', onSigint);
   return server;
 }
 
