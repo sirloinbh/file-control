@@ -71,7 +71,8 @@ test('폴더를 열면 하위 폴더를 이름순 링크로, 요약과 위로 �
   assert.ok(first > 0 && second > first, '폴더 먼저 이름순');
   assert.ok(res.body.includes('A&amp;&#39;x&#39;'));
   assert.ok(!res.body.includes("A&'x'"));
-  assert.ok(res.body.includes(href(back(path.join(dir, 'b 폴더')))));
+  assert.ok(res.body.includes(`${href(back(path.join(dir, 'b 폴더')))} aria-label="Choose b 폴더">Choose</a>`));
+  assert.ok(res.body.includes('aria-label="Choose A&amp;&#39;x&#39;"'));
   // "Choose this folder" (the English text of the pick link label), go up, summary
   assert.ok(res.body.includes(`${href(back(dir))}><strong>Choose this folder</strong>`));
   assert.ok(res.body.includes(`${href(returning(path.dirname(dir)))}>Up</a>`));
@@ -141,6 +142,8 @@ test('pathInput은 입력칸과 그 값에서 시작하는 고르기 링크를 �
   const out = pathInput({ name: 'target', label: 'Target folder', value: 'D:\\자료 & "x"', returnTo: '/organize' }).text;
   assert.ok(out.includes('name="target" value="D:\\자료 &amp; &quot;x&quot;"'));
   assert.ok(out.includes(href(pickUrl({ dir: 'D:\\자료 & "x"', returnTo: '/organize', field: 'target' }))));
+  // A path pasted with "Copy as path" opens the picker in that folder (#483).
+  assert.ok(pathInput({ value: '"D:\\a b"', returnTo: '/organize' }).text.includes(href(pickUrl({ dir: 'D:\\a b', returnTo: '/organize', field: 'target' }))));
   assert.ok(pathInput({ returnTo: '/organize' }).text.includes(href('/pick?return=%2Forganize&field=target')));
   assert.throws(() => pathInput({ name: 'a"b', returnTo: '/organize' }));
   assert.throws(() => pathInput({ returnTo: '//evil.example' }));
@@ -198,6 +201,11 @@ test('하위 폴더가 한도로 잘리면 요약 카드는 전체 폴더 수를
   const body = await (await get('/pick?dir=D%3A%5Cmany&return=%2Forganize&field=target')).text();
   assert.match(body, /<div class="value">5<\/div><div class="label">Folders<\/div>/);
   assert.match(body, /only the first 1 are shown \(4 more\)/);
+  // The note and the filter come before the list, and each pick link names its folder (#487).
+  const at = (text) => body.indexOf(text);
+  assert.ok(at('only the first 1') > 0 && at('only the first 1') < at('name="filter"') && at('name="filter"') < at('<table'), 'note, filter, table');
+  assert.match(body, /<th scope="col">Action<\/th>/);
+  assert.match(body, /<a href="[^"]*" aria-label="Choose a">Choose<\/a>/);
 });
 
 test('a folder past the cap shows a name filter that lists only matching subfolders, keeps it on Up, clears it on a subfolder, and escapes it (#356)', async (t) => {
