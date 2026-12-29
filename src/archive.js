@@ -268,6 +268,7 @@ function unzip(archive, destDir, { dryRun = false, checkSpace = true, force = fa
   rejectLongName(dest, 'The extraction folder');
   rejectLongTarDir(dest, 'The extraction folder');
   rejectNewDeviceName(dest);
+  rejectStreamPath(dest);
   ensureTarArgs([path.resolve(archive), path.resolve(dest)]);
   let note = '';
   if (dryRun) ensureCanMakeDir(dest);
