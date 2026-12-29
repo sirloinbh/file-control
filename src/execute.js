@@ -301,12 +301,12 @@ function executeCommand(argv, { progress, readStdin = defaultReadStdin, base }) 
       return done(fc.rename(args[0], args[1], { force, dryRun, permanent: flags.has('permanent'), info, sidecars }));
     case 'mv': {
       need(args, 2, 'mv <source...> <dest>');
-      const lines = fc.move(args.slice(0, -1), args[args.length - 1], { force, dryRun, permanent: flags.has('permanent'), info, sidecars });
+      const lines = fc.move(args.slice(0, -1), args[args.length - 1], { force, dryRun, permanent: flags.has('permanent'), info, sidecars, onProgress: progress });
       return done(lines, lines.join('\n'));
     }
     case 'cp': {
       need(args, 2, 'cp <source...> <dest>');
-      const lines = fc.copy(args.slice(0, -1), args[args.length - 1], { force, dryRun, info });
+      const lines = fc.copy(args.slice(0, -1), args[args.length - 1], { force, dryRun, info, onProgress: progress });
       return done(lines, lines.join('\n'));
     }
     case 'rm': {
@@ -367,7 +367,7 @@ function executeCommand(argv, { progress, readStdin = defaultReadStdin, base }) 
     }
     case 'extract-all': {
       checkWholeTarget(command, args, flags);
-      const result = extractArchives(args[0], { dryRun, removeArchives: flags.has('remove-archives') });
+      const result = extractArchives(args[0], { dryRun, removeArchives: flags.has('remove-archives'), onProgress: progress });
       // Skipped items are enough as a report. It ends as a failure only when there is an archive that could not be extracted.
       return failWith(failCount(result.failed.length, 'archive'), result, formatExtractions(result));
     }

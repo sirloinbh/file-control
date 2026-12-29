@@ -135,14 +135,19 @@ test('jobs.idle counts from the last progress line, or from the start, with an i
   const job = jobs.start(['wait', 'x']);
   time = 1000 + 90_000;
   assert.strictEqual(jobs.idle(job), 90_000);
-  assert.match(statusPage(jobs, job).toString(), /No progress for 1m 30s/);
+  // A job that has never sent a line may be a command that sends none, so there is no warning (#476).
+  const silent = statusPage(jobs, job).toString();
+  assert.doesNotMatch(silent, /No progress for|stuck/);
+  assert.match(silent, /Not every command reports progress, and large files can take many minutes/);
   child.emit('message', { type: 'progress', line: 'x' });
   assert.strictEqual(jobs.idle(job), 0);
   assert.doesNotMatch(statusPage(jobs, job).toString(), /No progress for/);
+  time += 90_000;
+  assert.match(statusPage(jobs, job).toString(), /No progress for 1m 30s/);
 });
 
-test('the status page warns when there has been no progress for a long time', () => {
-  const job = { id: 'a', argv: ['wait'], lines: [], droppedLines: 0 };
+test('the status page warns when the progress stopped for a long time', () => {
+  const job = { id: 'a', argv: ['wait'], lines: ['one'], droppedLines: 0 };
   const quiet = statusPage({ elapsed: () => 90_000, idle: () => 90_000 }, job).toString();
   assert.match(quiet, /No progress for 1m 30s/);
   const fresh = statusPage({ elapsed: () => 90_000, idle: () => 1_000 }, job).toString();
