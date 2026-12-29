@@ -196,7 +196,8 @@ function copyAcross(src, dest) {
   // Because it moves by copying, it first refuses links that never end, the same as cp (#142). Nothing was copied, so the source and the target stay as they were.
   rejectLoopingLinks(src, dest);
   try {
-    fs.cpSync(src, dest, { recursive: true, preserveTimestamps: true });
+    // verbatimSymlinks: without it a relative link is rewritten to an absolute path into src, which is deleted next.
+    fs.cpSync(src, dest, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
     copyFolderTimes(src, dest);
   } catch (copyErr) {
     fs.rmSync(dest, { recursive: true, force: true });

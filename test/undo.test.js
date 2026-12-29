@@ -374,3 +374,20 @@ test('undo of a cross-drive move says what is left when the other drive cannot b
   assert.match(run('undo').report, /Move back: .*one.a\.txt is complete, but .*two.a\.txt could not be fully deleted \(EBUSY\)/);
   assert.strictEqual(fs.readFileSync(path.join(one, 'a.txt'), 'utf8'), 'a.txt');
 });
+
+test('a relative link inside a folder stays relative through a cross-drive move and its undo (#455)', (t) => {
+  const dir = setup();
+  const [one, two] = twoDrives(t, dir);
+  make(one, ['folder/a.txt']);
+  try {
+    fs.symlinkSync('a.txt', path.join(one, 'folder', 'link.txt'));
+  } catch (err) {
+    if (err.code !== 'EPERM') throw err;
+    t.skip('this account cannot create symbolic links');
+    return;
+  }
+  run('mv', path.join(one, 'folder'), two);
+  assert.strictEqual(fs.readlinkSync(path.join(two, 'folder', 'link.txt')), 'a.txt');
+  run('undo');
+  assert.strictEqual(fs.readlinkSync(path.join(one, 'folder', 'link.txt')), 'a.txt');
+});
