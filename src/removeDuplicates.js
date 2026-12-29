@@ -10,7 +10,7 @@ const { findDuplicateNames, aspectKey, aspectsMatch, groupLabel, titlesDiffer, D
 const { rejectRepository } = require('./guards');
 const { describeVideo } = require('./video');
 const { markerFinder, markerReason } = require('./downloadMarker');
-const { planSafeRemovals, runConfirmedRemoval, sidecarDigest, sidecarLines, sidecarCount, failedCount, mismatchHints, holdReason, checkOne, reasonOf, fileIdOf, MAX_RECYCLE_SIZE } = require('./removal');
+const { planSafeRemovals, runConfirmedRemoval, sidecarDigest, sidecarLines, sidecarCount, failedCount, mismatchHints, progressHooks, holdReason, checkOne, reasonOf, fileIdOf, MAX_RECYCLE_SIZE } = require('./removal');
 
 // Groups with common names such as camera and sequence names (generic of find-duplicates, isGenericGroup) are not deleted, because even with the same name and length they can be different videos (#103, #110).
 const GENERIC_REASON = 'Kept because it is a common name such as a camera or sequence name, so videos with the same duration may be different videos.';
@@ -90,11 +90,11 @@ function keeperStamp(access, keeper, now, markerOf) {
 // - Another name of the same file (a hard link) as the file to keep. Deleting it does not reduce space, and deleting it changes the change time of the file to keep, so
 //   the next copy of the same group fails with "the file to keep changed".
 // - A copy that is the same file as another copy to be deleted this time. If one name is deleted, this name's change time changes and it looks different from the judged file (the same as remove-broken).
-function planRemoval(dir, { now, maxSize = MAX_RECYCLE_SIZE } = {}) {
+function planRemoval(dir, { now, maxSize = MAX_RECYCLE_SIZE, onProgress } = {}) {
   const access = grant(dir, ['read', 'delete']);
   const entries = walk(access.target);
   rejectRepository(access.target, entries);
-  const found = findDuplicateNames(dir, { entries });
+  const found = findDuplicateNames(dir, { entries, onProgress });
   // Reading the length can take time, so it measures by the time after the search.
   const checkedAt = now ?? Date.now();
   const plan = { ...found, sets: [], removals: [], kept: [], lengthOnly: found.metadataGroups.filter((group) => !group.alsoNamed).length, interactive: null };
@@ -195,9 +195,10 @@ function checkKeeper(access, item) {
 // It sends duplicate videos under the target to the Recycle Bin. If there is no confirm or it is dryRun, it only makes the list and changes nothing.
 // If confirm differs from the confirmation value of the current list, it deletes nothing and marks mismatch.
 // It leaves the record file before deleting, and if it cannot leave the record, it deletes nothing. Even if one file fails, it continues with the rest.
+// onProgress(line) gets the progress of the scan and of the removal, like removeBroken (#477).
 // The returned value: the value of planRemoval plus { code, dryRun, confirmed, mismatch, removed, failed, log }.
-function removeDuplicates(dir, { confirm, dryRun = false, now, maxSize = MAX_RECYCLE_SIZE } = {}) {
-  const plan = planRemoval(dir, { now, maxSize });
+function removeDuplicates(dir, { confirm, dryRun = false, now, maxSize = MAX_RECYCLE_SIZE, onProgress } = {}) {
+  const plan = planRemoval(dir, { now, maxSize, onProgress });
   const code = confirmationCode(plan);
   const result = { ...plan, code, dryRun, confirmed: false, mismatch: false, removed: [], failed: [], log: null };
   if (confirm === undefined || dryRun) return result;
@@ -211,6 +212,7 @@ function removeDuplicates(dir, { confirm, dryRun = false, now, maxSize = MAX_REC
     'duplicate videos',
     plan.removals.map((item) => ({ path: item.path, reason: item.reason, details: { keep: item.keep, group: plan.sets[item.set].label } })),
     {
+      ...progressHooks(plan, onProgress),
       access: ['read', 'delete'],
       prepare: (access, item) => {
         checkKeeper(access, item);

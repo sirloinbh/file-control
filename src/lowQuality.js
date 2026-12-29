@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('node:path');
+const { safeProgress } = require('./base');
 const { FcError } = require('./commands');
 const { plural } = require('./plural');
 const { grant, walk, fileSizeInside } = require('./target');
@@ -124,8 +125,12 @@ function skipReason(parts) {
 // - undetermined: videos that could not be judged ({ path, reason })
 // - skipped: links, leftovers, system folders ({ path, reason })
 // - checked: the number of videos read, criteria: the standards used
+// options.onProgress(line) is called after every PROGRESS_EVERY videos examined (#477).
 // options.entries: the result of walk(target) when the caller already walked the tree, so the target is scanned once (#310).
+const PROGRESS_EVERY = 100;
+
 function findLowQuality(dir, options = {}) {
+  const onProgress = safeProgress(options.onProgress);
   const criteria = lowQualityCriteria(options);
   const access = grant(dir, ['read']);
   const result = { target: access.target, criteria, low: [], undetermined: [], skipped: [], checked: 0 };
@@ -150,6 +155,7 @@ function findLowQuality(dir, options = {}) {
       }
       const real = access.read(entry.path);
       result.checked += 1;
+      if (onProgress && result.checked % PROGRESS_EVERY === 0) onProgress(`Checked ${plural(result.checked, 'video file')} so far...`);
       const reader = MP4_EXTENSIONS.has(extension) ? readMp4Metadata : MKV_EXTENSIONS.has(extension) ? readMkvMetadata : null;
       if (reader === null) {
         result.undetermined.push({ path: real, reason: `Cannot read the resolution of the ${extension} format.` });

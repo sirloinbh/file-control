@@ -3,7 +3,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { crc32 } = require('./crc32');
-const { FcError, probeArchive, missingProgram } = require('./commands');
+const { safeProgress } = require('./base');
+const { FcError, formatSize, probeArchive, missingProgram } = require('./commands');
 const { grant, walk, readRange, fileSizeInside, fileStamp } = require('./target');
 const { LEFTOVER, SYSTEM_FOLDER, REPOSITORY_FOLDER } = require('./guards');
 const { REMOVAL_LOG } = require('./removalLog');
@@ -113,7 +114,8 @@ function checkMismatch(format, head) {
 // It judges one file and returns { status, reason }. If it finds no problem, it is null. Input/output problems go out as exceptions.
 // - broken: a file judged unusable. It is truncated, structurally damaged, or has no content.
 // - suspect: suspicious but possibly normal, so it is not made a removal target. A file with only its name changed, an unknown packaging, and an empty file that may have a meaning are such cases.
-function inspect(access, real, size) {
+// onListing() is called right before a tar is read to the end, which can take minutes (TAR_LIMITS).
+function inspect(access, real, size, { onListing } = {}) {
   const extension = path.extname(real).slice(1).toLowerCase();
   const format = BY_EXTENSION.get(extension);
   const listed = TAR_LISTED.test(real);
@@ -130,7 +132,9 @@ function inspect(access, real, size) {
   if (found === null && format === ZIP) found = checkZip(access, real, size);
   if (found === null && format === SEVEN_ZIP) found = check7z(head, size);
   if (found !== null) return found;
-  return listed ? checkTarListing(real) : null;
+  if (!listed) return null;
+  onListing?.();
+  return checkTarListing(real);
 }
 
 function skipReason(entry) {
@@ -149,10 +153,11 @@ function skipReason(entry) {
 // - checked: the number of files examined
 // The inside of repository folders and removal record files are left out silently. A repository has many files, and a record cannot be a removal target.
 // entries: the result of walk(target) when the caller already walked the tree, so the target is scanned once (#310).
-// onProgress(line) is called after every PROGRESS_EVERY files examined, so a long check shows that it is alive (#326).
+// onProgress(line) is called after every PROGRESS_EVERY files examined, so a long check shows that it is alive (#326), and before each tar that is read to the end (#477).
 const PROGRESS_EVERY = 100;
 
-function findBroken(dir, { entries, onProgress } = {}) {
+function findBroken(dir, { entries, onProgress: sink } = {}) {
+  const onProgress = safeProgress(sink);
   const access = grant(dir, ['read']);
   const result = { target: access.target, broken: [], suspect: [], undetermined: [], skipped: [], checked: 0 };
   for (const entry of entries ?? walk(access.target)) {
@@ -174,7 +179,7 @@ function findBroken(dir, { entries, onProgress } = {}) {
       const real = access.read(entry.path);
       const stamp = fileStamp(fs.lstatSync(real, { bigint: true }));
       const size = fileSizeInside(access, real);
-      const found = inspect(access, real, size);
+      const found = inspect(access, real, size, { onListing: () => onProgress?.(`Reading the archive to the end: ${entry.relative} (${formatSize(size)})`) });
       if (found) result[found.status].push({ path: real, size, reason: found.reason, stamp });
     } catch (err) {
       if (err instanceof FcError) result.undetermined.push({ path: entry.path, reason: err.message });

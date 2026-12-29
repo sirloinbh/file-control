@@ -81,4 +81,4 @@ function formatDu(result) {
   return lines.join('\n');
 }
 
-module.exports = { folderSizes, formatDu };
+module.exports = { folderSizes, formatDu, positiveInt };

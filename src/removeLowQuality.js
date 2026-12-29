@@ -6,7 +6,7 @@ const { grant, walk, fileStamp } = require('./target');
 const { plural } = require('./plural');
 const { findLowQuality, describeLowQuality, criteriaText } = require('./lowQuality');
 const { rejectRepository } = require('./guards');
-const { planSafeRemovals, runConfirmedRemoval, sidecarDigest, sidecarLines, sidecarCount, failedCount, mismatchHints, MAX_RECYCLE_SIZE } = require('./removal');
+const { planSafeRemovals, runConfirmedRemoval, sidecarDigest, sidecarLines, sidecarCount, failedCount, mismatchHints, progressHooks, MAX_RECYCLE_SIZE } = require('./removal');
 
 // A file that is low quality only by bitrate is not deleted. The bitrate is the file size divided by the length, so if the length is read inflated or
 // the file was partly downloaded, even a normal video comes out low. Until the check that cross-checks the length (#179) exists, it only reports them in the list.
@@ -18,11 +18,11 @@ const BITRATE_ONLY = 'Kept because it is low quality by bitrate only, so the dur
 // - interactive: whether the session can send to the Recycle Bin. If there are no files to delete, it is not checked and is null.
 // The other values (criteria, undetermined, skipped, checked) are those of findLowQuality.
 // The keep rules are the same as remove-broken (removal.js).
-function planRemoval(dir, { minHeight, minBitrate, now, maxSize = MAX_RECYCLE_SIZE } = {}) {
+function planRemoval(dir, { minHeight, minBitrate, now, maxSize = MAX_RECYCLE_SIZE, onProgress } = {}) {
   const access = grant(dir, ['read', 'delete']);
   const entries = walk(access.target);
   rejectRepository(access.target, entries);
-  const found = findLowQuality(dir, { minHeight, minBitrate, entries });
+  const found = findLowQuality(dir, { minHeight, minBitrate, entries, onProgress });
   // Reading the metadata can take time, so it measures by the time after the search.
   const safe = planSafeRemovals(found.low, access, {
     sidecars: true,
@@ -46,9 +46,10 @@ function confirmationCode(plan) {
 // It sends low-quality videos under the target to the Recycle Bin. If there is no confirm or it is dryRun, it only makes the list and changes nothing.
 // If confirm differs from the confirmation value of the current list, it deletes nothing and marks mismatch.
 // It leaves the record file (path, size, resolution, bitrate) before deleting, and if it cannot leave the record, it deletes nothing. Even if one file fails, it continues with the rest.
+// onProgress(line) gets the progress of the scan and of the removal, like removeBroken (#477).
 // The returned value: the value of planRemoval plus { code, dryRun, confirmed, mismatch, removed, failed, log }.
-function removeLowQuality(dir, { minHeight, minBitrate, confirm, dryRun = false, now, maxSize = MAX_RECYCLE_SIZE } = {}) {
-  const plan = planRemoval(dir, { minHeight, minBitrate, now, maxSize });
+function removeLowQuality(dir, { minHeight, minBitrate, confirm, dryRun = false, now, maxSize = MAX_RECYCLE_SIZE, onProgress } = {}) {
+  const plan = planRemoval(dir, { minHeight, minBitrate, now, maxSize, onProgress });
   const code = confirmationCode(plan);
   const result = { ...plan, code, dryRun, confirmed: false, mismatch: false, removed: [], failed: [], log: null };
   if (confirm === undefined || dryRun) return result;
@@ -74,6 +75,7 @@ function removeLowQuality(dir, { minHeight, minBitrate, confirm, dryRun = false,
         criteria: plan.criteria,
       },
     })),
+    progressHooks(plan, onProgress),
   );
 }
 

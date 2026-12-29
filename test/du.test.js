@@ -117,7 +117,8 @@ test('the CLI runs du with its options and refuses them on other commands', (t) 
   assert.throws(() => run(['du', '--force', '--', dir]), /never overwrites/);
   assert.throws(() => run(['du', dir, 'extra']), /Only one target/);
   assert.throws(() => run(['ls', '--depth=2', dir]), /--depth can be used only with du\./);
-  assert.match(misplacedFlagMessage('find', new Set(['top'])), /only with du/);
+  assert.match(misplacedFlagMessage('find', new Set(['depth'])), /only with du/);
+  assert.match(misplacedFlagMessage('flatten', new Set(['top'])), /only with find and du/);
   assert.strictEqual(misplacedFlagMessage('du', new Set(['depth', 'top'])), undefined);
   assert.match(run(['--help']), /--depth=N/);
   assert.match(run(['--help']), /^ {2}du <target>/m);

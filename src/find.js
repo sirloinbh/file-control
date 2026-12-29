@@ -9,6 +9,7 @@ const { FcError, formatSize } = require('./commands');
 const { walk } = require('./walk');
 const { resolveTarget } = require('./protectedPaths');
 const { plural } = require('./plural');
+const { positiveInt } = require('./du');
 
 const SIZE_UNITS = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
 const DAY = 24 * 60 * 60 * 1000;
@@ -79,6 +80,7 @@ function findCriteria(options = {}) {
     if (!SORTS.includes(options.sort)) throw new FcError(`--sort must be one of ${SORTS.join(', ')}: ${options.sort}`);
     criteria.sort = options.sort;
   }
+  if (options.top !== undefined) criteria.top = positiveInt(options.top, 'top');
   if (criteria.larger !== undefined && criteria.smaller !== undefined && criteria.larger >= criteria.smaller) {
     throw new FcError('--larger must be less than --smaller, or nothing can match.');
   }
@@ -88,7 +90,8 @@ function findCriteria(options = {}) {
   return criteria;
 }
 
-// It returns { target, criteria, checked, files: [{ path, relative, size, mtimeMs }], total, skipped }.
+// It returns { target, criteria, checked, files: [{ path, relative, size, mtimeMs }], hidden, total, skipped }.
+// With --top, files holds the first rows after sorting and hidden is how many more matched (#479). total is the size of every match, shown or not.
 // A subfolder that cannot be read is listed in skipped and the rest is still searched. now is injectable for tests.
 function findFiles(dir, options = {}, { now = Date.now() } = {}) {
   const criteria = findCriteria(options);
@@ -121,7 +124,8 @@ function findFiles(dir, options = {}, { now = Date.now() } = {}) {
   }
   if (criteria.sort === 'size') files.sort((a, b) => b.size - a.size || a.relative.localeCompare(b.relative));
   else if (criteria.sort === 'date') files.sort((a, b) => b.mtimeMs - a.mtimeMs || a.relative.localeCompare(b.relative));
-  return { target, criteria, checked, files, total: files.reduce((sum, file) => sum + file.size, 0), skipped };
+  const shown = criteria.top === undefined ? files : files.slice(0, criteria.top);
+  return { target, criteria, checked, files: shown, hidden: files.length - shown.length, total: files.reduce((sum, file) => sum + file.size, 0), skipped };
 }
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -132,7 +136,8 @@ function formatDate(ms) {
 
 function formatFind(result) {
   const lines = result.files.map((file) => `${formatSize(file.size).padStart(9)}  ${formatDate(file.mtimeMs)}  ${file.relative}`);
-  lines.push(`${plural(result.files.length, 'file')} found out of ${plural(result.checked, 'file')} checked, ${formatSize(result.total)} in total.`);
+  if (result.hidden > 0) lines.push(`(${plural(result.hidden, 'more file')} not shown; raise --top to see them)`);
+  lines.push(`${plural(result.files.length + result.hidden, 'file')} found out of ${plural(result.checked, 'file')} checked, ${formatSize(result.total)} in total.`);
   for (const item of result.skipped) lines.push(`Skipped: ${item.relative} (${item.reason})`);
   return lines.join('\n');
 }

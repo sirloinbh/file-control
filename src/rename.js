@@ -6,7 +6,7 @@ const { FcError } = require('./commands');
 const { grant } = require('./target');
 const { LEFTOVER, SYSTEM_FOLDER, leftoverNote } = require('./guards');
 const { moveWithoutOverwrite } = require('./safeMove');
-const { sidecarMoves, clashOf } = require('./sidecar');
+const { sidecarMoves, sidecarFinder, clashOf } = require('./sidecar');
 
 // Shared by normalize-files and product-number.
 // It returns the reason a file must not be renamed because of where it is, or null. entry.relative is the path under the target.
@@ -85,14 +85,15 @@ function moveSidecars(rename, videoFrom, videoTo, access, caseOnly) {
 // normalize also renames a subtitle on its own when its name holds a product number. When that rename leads to the very name the group would give it, the subtitle moves with its video
 // (its own rename is dropped), so the group stays one unit; if it leads somewhere else, the subtitle keeps its own rename and does not go with the video.
 // A name that is taken for any sidecar is a clash for the whole group: the video is not renamed either, and it is reported as skipped.
-function withSidecars(renames) {
+// find is the sidecarFinder() of the planning pass, if the caller has one.
+function withSidecars(renames, find = sidecarFinder()) {
   const byFrom = new Map(renames.map((rename) => [rename.from.toLowerCase(), rename]));
   const groups = new Map();
   const absorbed = new Set();
   for (const rename of renames) {
     const moves = [];
     const own = [];
-    for (const move of sidecarMoves(rename.from, rename.to)) {
+    for (const move of sidecarMoves(rename.from, rename.to, find)) {
       const itself = byFrom.get(move.from.toLowerCase());
       if (itself === undefined) moves.push(move);
       else if (itself !== rename && itself.to.toLowerCase() === move.to.toLowerCase()) {

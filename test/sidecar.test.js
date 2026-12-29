@@ -26,7 +26,7 @@ test.mock.method(childProcess, 'execFileSync', (file, args, options) => {
 });
 
 const { execute } = require('../src/execute');
-const { findSidecars, withSidecarPaths } = require('../src/sidecar');
+const { findSidecars, sidecarFinder, withSidecarPaths } = require('../src/sidecar');
 const { planSafeRemovals, runConfirmedRemoval, sidecarDigest } = require('../src/removal');
 const { grant, fileStamp } = require('../src/target');
 const journal = require('../src/journal');
@@ -81,6 +81,37 @@ test('findSidecars: a second video with the same base name, or a longer base tha
   make(dir, ['a.mp4', 'a.mkv', 'a.srt', 'b.mp4', 'b.en.mp4', 'b.en.srt', 'b.srt']);
   assert.deepStrictEqual(findSidecars(path.join(dir, 'a.mp4')), [], 'a.mkv shares a.srt, so it is not carried');
   assert.deepStrictEqual(findSidecars(path.join(dir, 'b.mp4')).map((s) => s.suffix), ['.srt'], 'b.en.srt belongs to b.en.mp4');
+});
+
+test('a planning pass over many videos in one folder reads the folder once for sidecars (#478)', (t) => {
+  const dir = tempDir();
+  const videos = Array.from({ length: 20 }, (_, i) => `v${i}.mp4`);
+  make(dir, [...videos, ...videos.map((name) => name.replace('.mp4', '.ko.srt')), 'v1.mkv', 'v2.ko.mp4']);
+  const real = fs.readdirSync;
+  let reads = 0;
+  const spy = t.mock.method(fs, 'readdirSync', (folder, ...rest) => {
+    // The finder is the only caller that reads the plain names; the walkers ask for entries with their type.
+    if (folder === dir && rest.length === 0 && /sidecar\.js/.test(new Error().stack)) reads += 1;
+    return real(folder, ...rest);
+  });
+  const find = sidecarFinder();
+  const found = videos.map((name) => find(path.join(dir, name)));
+  assert.strictEqual(reads, 1);
+  assert.deepStrictEqual(found, videos.map((name) => findSidecars(path.join(dir, name))));
+  assert.deepStrictEqual([found[0].length, found[1], found[2]], [1, [], []], 'v1.mkv shares the name, and v2.ko.mp4 owns v2.ko.srt');
+  const passes = (fn) => {
+    reads = 0;
+    fn();
+    return reads;
+  };
+  assert.strictEqual(passes(() => run('sort-by', '--by=kind', '--dry-run', dir)), 1);
+  assert.strictEqual(passes(() => withSidecarPaths(videos.map((name) => path.join(dir, name)))), 1);
+  // One pass to plan the names and one when the plan is applied.
+  assert.strictEqual(passes(() => run('rename-pattern', '--replace=v/w', '--dry-run', dir)), 2);
+  spy.mock.restore();
+  // What was found is still looked at on disk.
+  fs.rmSync(path.join(dir, 'v3.ko.srt'));
+  assert.deepStrictEqual(find(path.join(dir, 'v3.mp4')), []);
 });
 
 test('findSidecars: links and folders are not sidecars', (t) => {

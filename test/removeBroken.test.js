@@ -617,6 +617,23 @@ test('fctl remove-broken은 진행 줄을 progress로 넘긴다 (#99)', () => {
   assert.deepStrictEqual(lines, ['Sending to the Recycle Bin: 1 (in batches of 100)', '1/1 Move to the Recycle Bin: a.mp4']);
 });
 
+test('remove-broken reports the scan in the preview and in the real run, and announces a tar before it is read (#477)', () => {
+  const dir = tempDir();
+  const files = { 'a.mp4': BROKEN, 'z.tar': Buffer.alloc(2048, 1) };
+  for (let i = 0; i < 98; i += 1) files[`f${i}.dat`] = 'x';
+  make(dir, files);
+  const scan = ['Checked 100 files so far...', 'Reading the archive to the end: z.tar (2.0KB)'];
+  const lines = [];
+  const progress = (line) => lines.push(line);
+  run(['remove-broken', '--dry-run', dir], { progress });
+  assert.deepStrictEqual(lines, scan);
+  lines.length = 0;
+  const { code } = removeBroken(dir, { onProgress: () => { throw new Error('display broke'); } });
+  assert.strictEqual(code, removeBroken(dir).code);
+  run(['remove-broken', dir, `--yes=${code}`], { progress });
+  assert.deepStrictEqual(lines, [...scan, 'Sending to the Recycle Bin: 1 (in batches of 100)', '1/1 Move to the Recycle Bin: a.mp4']);
+});
+
 test('remove-broken은 100개씩 묶어 PowerShell 한 번으로 보내고 경로와 판별 때의 fileStamp를 함께 넘긴다 (#194)', () => {
   const dir = tempDir();
   const files = {};

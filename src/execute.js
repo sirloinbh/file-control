@@ -218,7 +218,7 @@ const journalWarning = ({ error }) => `\nWarning: could not write the change jou
 // - Otherwise { command, result, report, failure }. result is the value the function returned as is, report is the text the CLI prints,
 //   and failure is the FcError for when part failed and the CLI must end as a failure (exit code 1) (if err.output exists, the report to print on standard output).
 // An argument error or an exception during the run is thrown as is. An unknown command is an FcError whose err.unknownCommand is true.
-// If progress(line) is given, long-running commands (flatten, remove-broken, find-broken, find-duplicates) pass on what they did, one line at a time, even before they finish (#67, #99, #326).
+// If progress(line) is given, long-running commands (flatten, undo, the find-* and remove-* commands) pass on what they did, one line at a time, even before they finish (#67, #99, #326).
 // readStdin() is called when write and append have no content.
 function execute(argv, options = {}) {
   const { command, args, redacted, base } = journalEntry(argv);
@@ -405,7 +405,6 @@ function executeCommand(argv, { progress, readStdin = defaultReadStdin, base }) 
       // A bare --yes would only be reported after the remover ran, so it is refused first (the preview with --dry-run may carry it).
       if (flags.has('yes') && confirm === undefined && !dryRun) throw new fc.FcError(`Give --yes the confirmation value shown in the list: --yes=VALUE. Run ${command} without --yes to see the list and the value. Nothing was deleted.`);
       // The low-quality standard values are passed on literally, the same as find-low-quality. Other commands were refused above.
-      // Only remove-broken prints progress (#99). The other two commands do not accept it.
       const result = remover(args[0], { dryRun, confirm, minHeight: values.get('min-height'), minBitrate: values.get('min-bitrate'), older: values.get('older'), onProgress: progress });
       const report = format(result);
       // Even on failure, the report of the files that were moved goes to standard output. Kept or skipped items are enough as a report.
@@ -424,7 +423,7 @@ function executeCommand(argv, { progress, readStdin = defaultReadStdin, base }) 
       checkWholeTarget(command, args, flags);
       // The value is passed literally and lowQualityCriteria checks it. If it is not an integer (abc, 1.5, an empty value), it refuses and states the value it received.
       // Found files are enough as a report. It does not touch files, so --dry-run gives the same result.
-      const result = findLowQuality(args[0], { minHeight: values.get('min-height'), minBitrate: values.get('min-bitrate') });
+      const result = findLowQuality(args[0], { minHeight: values.get('min-height'), minBitrate: values.get('min-bitrate'), onProgress: progress });
       return done(result, formatLowQuality(result));
     }
     case 'find': {

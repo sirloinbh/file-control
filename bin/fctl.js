@@ -32,7 +32,7 @@ Options:
   --run=ID      with undo, reverse the run with this id instead of the last one
   --target=DIR  with undo, look for the journal in DIR (default: the current folder)
   --depth=N     with du, how many folder levels to list (default: 1)
-  --top=N       with du, how many folders to list, largest first (default: 20)
+  --top=N       with du, how many folders to list, largest first (default: 20); with find, how many files to list (default: all), such as --sort=size --top=10 for the largest
   --            treat all following arguments as names or content, not options
   -h, --help    show help`;
 
