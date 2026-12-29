@@ -207,6 +207,9 @@ function copyAcross(src, dest) {
   }
 }
 
+// A move to another drive copied everything, and only the source could not be fully deleted.
+class SourceLeftError extends FcError {}
+
 function moveOne(src, dest) {
   try {
     journal.rename(src, dest);
@@ -216,7 +219,13 @@ function moveOne(src, dest) {
     copyAcross(src, dest);
     // moved: this copy is half of a move, so the source is going away and undo must never treat dest as a spare copy (#455).
     journal.record('copy', { from: src, to: dest, moved: true });
-    fs.rmSync(src, { recursive: true, force: true });
+    try {
+      fs.rmSync(src, { recursive: true, force: true });
+    } catch (err) {
+      // Part of the source may be deleted already, so dest is the only complete copy (#463). The step says so, and undo then keeps dest.
+      journal.record('delete', { path: src, partial: true });
+      throw new SourceLeftError(`${dest} is a complete copy, but the source could not be fully deleted: ${src} (${err.code ?? err.message}). Keep ${dest}: what is left at ${src} may be incomplete. Close the program that uses it and delete ${src} yourself.`);
+    }
     journal.record('delete', { path: src });
   }
 }
@@ -245,8 +254,10 @@ function moveReplacing(src, target, { permanent = false } = {}) {
   try {
     moveOne(src, target);
   } catch (err) {
-    // If the copy finished and the target exists, only the cleanup of the source failed, so it does not roll back.
-    if (lexists(target)) throw new FcError(`Moved, but the source could not be fully deleted: ${src} (${err.code}). The previous destination is at ${aside}.`);
+    // The copy finished and only the cleanup of the source failed, so it does not roll back.
+    if (err instanceof SourceLeftError) throw new SourceLeftError(`${err.message} The previous destination is at ${aside}.`);
+    // A failed copy that could not be cleaned up is still in the way. The previous destination is never put back over anything.
+    if (lexists(target)) throw new FcError(`Could not move: ${src} (${err.code ?? err.message}). Something is still at ${target}, so the previous destination was not put back. It is at ${aside}.`);
     try {
       journal.rename(aside, target);
     } catch (restoreErr) {
