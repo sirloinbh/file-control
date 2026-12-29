@@ -10,7 +10,8 @@ function logs(dir) {
   const target = fs.realpathSync.native(dir);
   return journal.listJournals().filter((file) => {
     const read = journal.readJournal(file);
-    return read.removal !== undefined && path.resolve(read.removal.target).toLowerCase() === target.toLowerCase();
+    // The record of rm and extract-all has no target: their files do not share one folder (#475).
+    return read.removal?.target !== undefined && path.resolve(read.removal.target).toLowerCase() === target.toLowerCase();
   });
 }
 
